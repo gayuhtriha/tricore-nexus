@@ -62,8 +62,12 @@ export const onRequest: PagesFunction<Env, any, NexusRequestData> = async (conte
     }
   }
 
-  // 2. /v1/biolab-sync & /v1/push-notify accept X-Biolab-Token OR standard Device HMAC
-  if (path.endsWith("/v1/biolab-sync") || path.endsWith("/v1/push-notify")) {
+  // 2. /v1/biolab-sync, /v1/biolab-chat & /v1/push-notify accept X-Biolab-Token OR standard Device HMAC
+  if (
+    path.endsWith("/v1/biolab-sync") ||
+    path.endsWith("/v1/biolab-chat") ||
+    path.endsWith("/v1/push-notify")
+  ) {
     const bioToken = request.headers.get("X-Biolab-Token");
     if (bioToken && env.BIOLAB_SYNC_TOKEN && timingSafeEqualStr(bioToken.trim(), env.BIOLAB_SYNC_TOKEN)) {
       context.data.authMode = "BIOLAB_TOKEN";
