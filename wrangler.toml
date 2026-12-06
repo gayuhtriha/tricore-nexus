@@ -1,0 +1,18 @@
+name = "tricore-nexus"
+pages_build_output_dir = "public"
+compatibility_date = "2025-02-14"
+
+[ai]
+binding = "AI"
+
+[[kv_namespaces]]
+binding = "NEXUS_KV"
+id = "c7aac4db7ab2463b87954d9d9c40dbb8"
+
+[[r2_buckets]]
+binding = "VAULT_R2"
+bucket_name = "tricore-nexus-vault"
+
+[vars]
+PROJECT_SLUG = "tricore-nexus"
+R2_BUCKET_NAME = "tricore-nexus-vault"

@@ -1,0 +1,17 @@
+name = "tricore-nexus-cron"
+main = "index.ts"
+compatibility_date = "2025-02-14"
+
+[triggers]
+crons = ["0 20 */3 * *"]
+
+[ai]
+binding = "AI"
+
+[[kv_namespaces]]
+binding = "NEXUS_KV"
+id = "c7aac4db7ab2463b87954d9d9c40dbb8"
+
+[[r2_buckets]]
+binding = "VAULT_R2"
+bucket_name = "tricore-nexus-vault"

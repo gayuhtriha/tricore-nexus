@@ -1,0 +1,24 @@
+{
+  "name": "tricore-nexus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tri-Core Nexus v1.0 (Sovereign Exocortex) — Multi-LLM Orchestrator, 3-Tier Memory Cortex & Asymmetric Synthesis Engine on Cloudflare Pages + R2 + KV + Workers AI + Supabase pgvector",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "deploy:pages": "wrangler pages deploy public --project-name tricore-nexus --branch main",
+    "deploy:cron": "wrangler deploy --config cron-worker/wrangler.toml",
+    "verify:live": "node scripts/verify-e2e.mjs"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20",
+    "fflate": "^0.8.2",
+    "jpeg-js": "^0.4.4",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^3.109.0"
+  }
+}

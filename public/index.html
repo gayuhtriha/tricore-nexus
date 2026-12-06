@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tri-Core Nexus // Obsidian Web Vault &amp; Audit Console</title>
+  <style>
+    :root {
+      --bg: #07090D;
+      --panel: #0D121C;
+      --panel-2: #121927;
+      --border: #1E293B;
+      --text: #F1F5F9;
+      --muted: #94A3B8;
+      --emerald: #10B981;
+      --cobalt: #3B82F6;
+      --amber: #F59E0B;
+      --danger: #EF4444;
+      --orb-color: #10B981;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    .shell {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 16px 64px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 20px;
+      background: linear-gradient(145deg, #0B101B, #0F172A);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      margin-bottom: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .nexus-orb {
+      position: relative;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, var(--orb-color), #07090D 72%);
+      box-shadow: 0 0 24px rgba(16, 185, 129, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .nexus-orb::before, .nexus-orb::after {
+      content: "";
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(59, 130, 246, 0.55);
+      animation: spin 7s linear infinite;
+    }
+    .nexus-orb::after {
+      inset: -8px;
+      border-color: rgba(245, 158, 11, 0.4);
+      animation-direction: reverse;
+      animation-duration: 11s;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .brand h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+    }
+    .brand p {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .auth-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      justify-content: flex-end;
+      min-width: 280px;
+    }
+    input, select, textarea {
+      background: #070B12;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 0.86rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--emerald);
+    }
+    .secret-input {
+      width: 260px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    button {
+      background: var(--emerald);
+      color: #04130D;
+      font-weight: 700;
+      font-size: 0.84rem;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 15px;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    button:hover { opacity: 0.92; }
+    button:active { transform: scale(0.98); }
+    button.secondary {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-weight: 600;
+    }
+    button.amber {
+      background: var(--amber);
+      color: #1A1002;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      background: rgba(16, 185, 129, 0.14);
+      color: var(--emerald);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .badge.locked {
+      background: rgba(245, 158, 11, 0.14);
+      color: var(--amber);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 9px 16px;
+      border-radius: 11px;
+      font-weight: 600;
+    }
+    .tab-btn.active {
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--emerald);
+      border-color: var(--emerald);
+    }
+    .view { display: none; }
+    .view.active { display: block; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      font-size: 0.96rem;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--emerald);
+      margin-bottom: 12px;
+    }
+    .check-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin: 12px 0;
+      font-size: 0.83rem;
+      color: var(--muted);
+    }
+    .check-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      background: var(--panel-2);
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .pulse-card {
+      background: linear-gradient(160deg, #0D1524, #090E17);
+      border: 1px solid #1E3A5F;
+      border-radius: 14px;
+      padding: 16px;
+      margin-top: 14px;
+    }
+    .pulse-headline {
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin: 8px 0;
+    }
+    .pulse-bullets {
+      padding-left: 18px;
+      color: #CBD5E1;
+      font-size: 0.9rem;
+    }
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .bento-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px 12px;
+    }
+    .bento-item .lbl { font-size: 0.73rem; color: var(--muted); }
+    .bento-item .val { font-size: 1rem; font-weight: 700; margin-top: 2px; }
+    .artifact-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .artifact-chip {
+      background: #09141A;
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .artifact-chip a {
+      color: var(--emerald);
+      font-weight: 700;
+      text-decoration: none;
+      font-size: 0.84rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+      margin-top: 8px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+    pre {
+      background: #05070B;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 0.8rem;
+      color: #A7F3D0;
+      margin-top: 8px;
+      white-space: pre-wrap;
+    }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: #0F172A;
+      border: 1px solid var(--emerald);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 0.84rem;
+      display: none;
+      z-index: 50;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+    .status-pill {
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+    .st-OK { background: rgba(16, 185, 129, 0.18); color: #34D399; }
+    .st-DEGRADED_FALLBACK, .st-ACTION_PENDING { background: rgba(245, 158, 11, 0.18); color: #FBBF24; }
+    .st-QUEUED_DLQ { background: rgba(239, 68, 68, 0.18); color: #F87171; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="nexus-orb" id="nexusOrb" title="Tri-Core Nexus Reactive Orb"></div>
+        <div>
+          <h1>TRI-CORE NEXUS <span style="color:var(--emerald);font-size:0.8rem;">v1.0</span></h1>
+          <p>Sovereign Exocortex &bull; Multi-LLM Council &bull; R2 Asymmetric Synthesis</p>
+        </div>
+      </div>
+      <div class="auth-bar">
+        <span class="badge locked" id="authBadge">HMAC LOCKED</span>
+        <input
+          type="password"
+          id="hmacSecretInput"
+          class="secret-input"
+          placeholder="Paste DEVICE_HMAC_SECRET..."
+          autocomplete="off"
+        />
+        <button id="unlockBtn">Unlock Vault</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="streamView">1. Nexus Stream &amp; Synthesis</button>
+      <button class="tab-btn" data-tab="vaultView">2. LLM Vault &amp; Meritocracy</button>
+      <button class="tab-btn" data-tab="biolabView">3. BioLab &amp; Core DNA</button>
+      <button class="tab-btn" data-tab="ledgerView">4. Audit Ledger &amp; Bootstrap</button>
+    </nav>
+
+    <!-- VIEW 1: STREAM & SYNTHESIS -->
+    <section class="view active" id="streamView">
+      <div class="card">
+        <h2>Two-Phase NDJSON Cognitive Stream</h2>
+        <textarea
+          id="promptInput"
+          rows="3"
+          style="width:100%;"
+          placeholder="Masukkan instruksi arsitektur, analisis finansial, debug kode, atau minta cetak PDF / Storyboard PNG / Diagram SVG / Kode ZIP..."
+        ></textarea>
+        <div class="check-row">
+          <label><input type="checkbox" class="art-chk" value="PDF_DOC" /> PDF_DOC (pdf-lib)</label>
+          <label><input type="checkbox" class="art-chk" value="IMAGE_VISUAL" /> IMAGE_VISUAL (PNG)</label>
+          <label><input type="checkbox" class="art-chk" value="SVG_DIAGRAM" /> SVG_DIAGRAM (Vector)</label>
+          <label><input type="checkbox" class="art-chk" value="CODE_ZIP" /> CODE_ZIP (fflate)</label>
+          <label><input type="checkbox" id="forceCouncilChk" checked /> Paksa Sidang 3-Otak</label>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button id="sendStreamBtn">Jalankan Nexus Stream</button>
+          <label class="secondary" style="padding:8px 13px;border-radius:10px;border:1px solid var(--border);cursor:pointer;font-size:0.83rem;">
+            Upload Berkas ke R2
+            <input type="file" id="r2FileInput" style="display:none;" />
+          </label>
+          <span id="uploadStatusText" style="font-size:0.8rem;color:var(--muted);"></span>
+        </div>
+
+        <div id="fastAckBox" style="display:none;margin-top:14px;padding:11px 14px;border-radius:10px;background:#09131E;border:1px solid var(--cobalt);font-size:0.85rem;"></div>
+        <div id="finalCardContainer"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: PROVIDER VAULT & MODELS -->
+    <section class="view" id="vaultView">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Encrypted Provider Vault (AES-256-GCM)</h2>
+          <p style="font-size:0.8rem;color:var(--muted);margin-bottom:12px;">
+            Patuh ToS: maksimal 1 kunci resmi per vendor + fallback bebas biaya Workers AI.
+          </p>
+          <div style="display:grid;gap:10px;">
+            <select id="providerSelect">
+              <option value="gemini">gemini (Google AI Studio)</option>
+              <option value="claude">claude (Anthropic)</option>
+              <option value="openai">openai (OpenAI)</option>
+              <option value="openrouter_fallback">openrouter_fallback (Open-Weight)</option>
+            </select>
+            <select id="tierSelect">
+              <option value="FREE">FREE</option>
+              <option value="HYBRID_CREDITS">HYBRID_CREDITS</option>
+              <option value="PRO_SCALE">PRO_SCALE</option>
+            </select>
+            <input type="password" id="providerApiKeyInput" placeholder="Masukkan API Key resmi..." />
+            <button id="saveProviderKeyBtn">Enkripsi &amp; Simpan ke Vault</button>
+          </div>
+          <div id="providersTableWrap" style="margin-top:14px;overflow-x:auto;"></div>
+        </div>
+
+        <div class="card">
+          <h2>Dynamic Frontier Models &amp; Personal ELO</h2>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+            <input type="text" id="newModelId" placeholder="Model ID (mis. gemini-3.8-flash)" />
+            <select id="newModelProvider">
+              <option value="gemini">gemini</option>
+              <option value="claude">claude</option>
+              <option value="openai">openai</option>
+              <option value="openrouter_fallback">openrouter_fallback</option>
+            </select>
+          </div>
+          <button class="secondary" id="addModelBtn">Tambah / Update Model</button>
+          <div id="modelsTableWrap" style="margin-top:12px;overflow-x:auto;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: BIOLAB & DNA -->
+    <section class="view" id="biolabView">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Bio-Cognitive Governor (/v1/biolab-sync)</h2>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label style="font-size:0.76rem;color:var(--muted);">HRV Overnight (ms)</label>
+              <input type="number" step="0.1" id="bioHrv" value="64.5" style="width:100%;" />
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--muted);">HRV Status</label>
+              <select id="bioStatus" style="width:100%;">
+                <option value="BALANCED">BALANCED</option>
+                <option value="UNBALANCED">UNBALANCED</option>
+                <option value="LOW">LOW</option>
+                <option value="POOR">POOR</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--muted);">Resting HR (bpm)</label>
+              <input type="number" id="bioRhr" value="51" style="width:100%;" />
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--muted);">Sleep Score (0-100)</label>
+              <input type="number" id="bioSleep" value="84" style="width:100%;" />
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--muted);">Training Load ACWR</label>
+              <input type="number" step="0.01" id="bioAcwr" value="1.04" style="width:100%;" />
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--muted);">Readiness Index (1-100)</label>
+              <input type="number" id="bioReadiness" value="85" style="width:100%;" />
+            </div>
+          </div>
+          <button id="syncBiolabBtn" style="margin-top:12px;">Sinkronkan BioLab ke Supabase &amp; KV</button>
+          <pre id="biolabResultPre" style="display:none;"></pre>
+        </div>
+
+        <div class="card">
+          <h2>Core Identity DNA (L3 KV Capsule)</h2>
+          <textarea id="dnaTextarea" rows="5" style="width:100%;"></textarea>
+          <button id="saveDnaBtn" style="margin-top:10px;">Update Core DNA &amp; Sync KV</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: AUDIT LEDGER & BOOTSTRAP -->
+    <section class="view" id="ledgerView">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <h2 style="margin:0;">System Audit Ledger &amp; Cross-Workspace Bootstrap</h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="secondary" id="refreshLedgerBtn">Muat Ulang Ledger</button>
+            <button class="amber" id="exportBootstrapMdBtn">Unduh Bootstrap (.md)</button>
+          </div>
+        </div>
+        <div id="ledgerTableWrap" style="margin-top:14px;overflow-x:auto;"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toastBox"></div>
+
+  <script>
+    const state = {
+      secret: "",
+      uploadedR2Key: null,
+      lastLeadModel: null
+    };
+
+    try {
+      const saved = sessionStorage.getItem("NEXUS_HMAC_SECRET");
+      if (saved) {
+        state.secret = saved;
+        document.getElementById("hmacSecretInput").value = saved;
+      }
+    } catch (_) {}
+
+    function showToast(msg) {
+      const el = document.getElementById("toastBox");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 3400);
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function hmacHex(secret, message) {
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        "raw",
+        enc.encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+      );
+      const buf = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+      return Array.from(new Uint8Array(buf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+
+    async function signedFetch(path, method = "GET", bodyObj = null) {
+      if (!state.secret) {
+        throw new Error("Masukkan DEVICE_HMAC_SECRET terlebih dahulu di kanan atas.");
+      }
+      const rawBody = bodyObj ? JSON.stringify(bodyObj) : "";
+      const ts = String(Date.now());
+      const sig = await hmacHex(state.secret, ts + "." + rawBody);
+      const headers = {
+        "X-Nexus-Timestamp": ts,
+        "X-Nexus-Signature": sig
+      };
+      if (bodyObj) headers["Content-Type"] = "application/json";
+      return fetch(path, { method, headers, body: bodyObj ? rawBody : undefined });
+    }
+
+    async function loadVaultAdmin() {
+      const res = await signedFetch("/v1/vault-admin", "GET");
+      if (!res.ok) {
+        throw new Error("HMAC ditolak (" + res.status + ")");
+      }
+      const data = await res.json();
+      const badge = document.getElementById("authBadge");
+      badge.textContent = "VAULT UNLOCKED";
+      badge.classList.remove("locked");
+
+      // Render providers
+      const provHtml = [
+        "<table><thead><tr><th>Provider</th><th>Key</th><th>Tier</th><th>TPM</th></tr></thead><tbody>",
+        ...(data.providers || []).map((p) =>
+          "<tr><td><strong>" + escapeHtml(p.provider) + "</strong></td><td>" +
+          (p.has_encrypted_key ? "<span style='color:#10B981'>AES-GCM Ready</span>" : "<span style='color:#94A3B8'>Empty</span>") +
+          "</td><td>" + escapeHtml(p.detected_tier) + "</td><td>" + escapeHtml(p.tpm_limit) + "</td></tr>"
+        ),
+        "</tbody></table>"
+      ].join("");
+      document.getElementById("providersTableWrap").innerHTML = provHtml;
+
+      // Render models
+      const modHtml = [
+        "<table><thead><tr><th>Model ID</th><th>Provider</th><th>ELO</th><th>S_eff</th></tr></thead><tbody>",
+        ...(data.models || []).map((m) =>
+          "<tr><td><code>" + escapeHtml(m.model_id) + "</code></td><td>" +
+          escapeHtml(m.provider) + "</td><td>" + escapeHtml(m.personal_elo) +
+          "</td><td><strong>" + escapeHtml(m.s_eff) + "</strong></td></tr>"
+        ),
+        "</tbody></table>"
+      ].join("");
+      document.getElementById("modelsTableWrap").innerHTML = modHtml;
+
+      // Render DNA
+      if (data.core_dna && data.core_dna.dna_markdown) {
+        document.getElementById("dnaTextarea").value = data.core_dna.dna_markdown;
+      }
+
+      // Render Audit Ledger
+      const ledHtml = [
+        "<table><thead><tr><th>Waktu</th><th>Trace</th><th>Status</th><th>Council</th><th>Latency</th><th>Ringkasan</th></tr></thead><tbody>",
+        ...(data.system_audit_ledger || []).map((r) =>
+          "<tr><td style='white-space:nowrap;color:#94A3B8;'>" +
+          escapeHtml(String(r.created_at || "").slice(0, 19).replace("T", " ")) +
+          "</td><td><code>" + escapeHtml(r.trace_id) + "</code></td><td><span class='status-pill st-" +
+          escapeHtml(r.event_status) + "'>" + escapeHtml(r.event_status) + "</span></td><td>" +
+          escapeHtml((r.lead_model || "-") + (r.critic_model ? " x " + r.critic_model : "")) +
+          "</td><td>" + escapeHtml(r.latency_ms ?? 0) + " ms</td><td>" +
+          escapeHtml(r.summary) + "</td></tr>"
+        ),
+        "</tbody></table>"
+      ].join("");
+      document.getElementById("ledgerTableWrap").innerHTML = ledHtml;
+    }
+
+    // Tab switching
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+        btn.classList.add("active");
+        const target = document.getElementById(btn.dataset.tab);
+        if (target) target.classList.add("active");
+      });
+    });
+
+    document.getElementById("unlockBtn").addEventListener("click", async () => {
+      const val = document.getElementById("hmacSecretInput").value.trim();
+      if (!val) return showToast("Masukkan DEVICE_HMAC_SECRET terlebih dahulu.");
+      state.secret = val;
+      try { sessionStorage.setItem("NEXUS_HMAC_SECRET", val); } catch (_) {}
+      try {
+        await loadVaultAdmin();
+        showToast("Obsidian Vault berhasil dibuka & disinkronkan.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    // R2 Direct Upload via /v1/presign-upload
+    document.getElementById("r2FileInput").addEventListener("change", async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const statusEl = document.getElementById("uploadStatusText");
+      statusEl.textContent = "Meminta presigned URL...";
+      try {
+        const preRes = await signedFetch("/v1/presign-upload", "POST", {
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          sizeBytes: file.size
+        });
+        const preData = await preRes.json();
+        if (!preRes.ok || !preData.ok) throw new Error(preData.error || "Presign gagal");
+
+        statusEl.textContent = "Mengunggah ke R2 (" + preData.mode + ")...";
+        let putRes;
+        try {
+          putRes = await fetch(preData.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": preData.contentType },
+            body: file
+          });
+          if (!putRes.ok && preData.fallbackProxyUploadUrl) {
+            putRes = await fetch(preData.fallbackProxyUploadUrl, {
+              method: "PUT",
+              headers: { "Content-Type": preData.contentType },
+              body: file
+            });
+          }
+        } catch (_) {
+          if (preData.fallbackProxyUploadUrl) {
+            putRes = await fetch(preData.fallbackProxyUploadUrl, {
+              method: "PUT",
+              headers: { "Content-Type": preData.contentType },
+              body: file
+            });
+          }
+        }
+        if (!putRes || !putRes.ok) throw new Error("Upload objek R2 gagal");
+        state.uploadedR2Key = preData.r2Key;
+        statusEl.textContent = "Tersimpan di R2: " + preData.r2Key;
+        showToast("Berkas masuk ke VAULT_R2!");
+      } catch (err) {
+        statusEl.textContent = "Gagal: " + err.message;
+        showToast(err.message);
+      }
+    });
+
+    function renderFinalCard(card) {
+      state.lastLeadModel = card.lead_model;
+      const box = document.getElementById("finalCardContainer");
+      const bulletsHtml = (card.surface.bullets || [])
+        .map((b) => "<li>" + escapeHtml(b) + "</li>")
+        .join("");
+
+      const artifactsHtml = (card.artifacts || []).length
+        ? "<div class='artifact-list'>" +
+          card.artifacts.map((a) => {
+            const imgPreview = a.kind === "IMAGE_VISUAL" || a.kind === "SVG_DIAGRAM"
+              ? "<img src='" + escapeHtml(a.downloadUrl) + "' alt='" + escapeHtml(a.fileName) + "' style='max-width:100%;height:auto;border-radius:8px;border:1px solid #1E293B;' />"
+              : "";
+            return "<div class='artifact-chip'>" +
+              "<div style='font-size:0.74rem;color:#94A3B8;'>" + escapeHtml(a.kind) + " &bull; " + escapeHtml(a.sizeKb) + " KB</div>" +
+              imgPreview +
+              "<a href='" + escapeHtml(a.downloadUrl) + "' target='_blank' rel='noopener' data-elo-model='" + escapeHtml(card.lead_model) + "'>Unduh " + escapeHtml(a.fileName) + "</a>" +
+              "</div>";
+          }).join("") +
+          "</div>"
+        : "";
+
+      let layersHtml = "";
+      for (const layer of card.deep_layers || []) {
+        if (layer.type === "METRIC_BENTO") {
+          layersHtml += "<div class='bento-grid'>" +
+            (layer.items || []).map((it) =>
+              "<div class='bento-item'><div class='lbl'>" + escapeHtml(it.label) +
+              "</div><div class='val'>" + escapeHtml(it.value) + "</div></div>"
+            ).join("") + "</div>";
+        } else if (layer.type === "DIFF_MATRIX") {
+          layersHtml += "<div style='overflow-x:auto;margin-top:12px;'><table><thead><tr>" +
+            (layer.headers || []).map((h) => "<th>" + escapeHtml(h) + "</th>").join("") +
+            "</tr></thead><tbody>" +
+            (layer.rows || []).map((r) =>
+              "<tr>" + r.map((c) => "<td>" + escapeHtml(c) + "</td>").join("") + "</tr>"
+            ).join("") + "</tbody></table></div>";
+        } else if (layer.type === "COPY_DECK") {
+          const encContent = encodeURIComponent(layer.content || "");
+          layersHtml += "<div style='margin-top:12px;'><div style='display:flex;justify-content:space-between;align-items:center;'>" +
+            "<span style='font-size:0.8rem;color:#94A3B8;'>" + escapeHtml(layer.label) + "</span>" +
+            "<button class='secondary copy-deck-btn' data-copy='" + encContent + "' style='padding:5px 10px;font-size:0.76rem;'>Salin (+ELO)</button></div>" +
+            "<pre>" + escapeHtml(layer.content) + "</pre></div>";
+        } else if (layer.type === "DEEP_ACCORDION") {
+          layersHtml += "<details style='margin-top:12px;background:#0A0F18;border:1px solid #1E293B;border-radius:10px;padding:10px 12px;'>" +
+            "<summary style='cursor:pointer;font-weight:600;font-size:0.86rem;color:#60A5FA;'>" + escapeHtml(layer.title) + "</summary>" +
+            "<pre style='color:#E2E8F0;border:none;background:transparent;padding:10px 0 0;'>" + escapeHtml(layer.markdown) + "</pre></details>";
+        }
+      }
+
+      let actionHtml = "";
+      if (card.pending_action && card.pending_action.action_token) {
+        actionHtml = "<div style='margin-top:14px;padding:12px;border-radius:11px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;'>" +
+          "<span style='font-size:0.84rem;color:#FBBF24;'>Zona Kuning: " + escapeHtml(card.pending_action.label) + "</span>" +
+          "<button class='amber' id='approveActionBtn' data-token='" + escapeHtml(card.pending_action.action_token) + "'>Setuju &amp; Eksekusi</button></div>";
+      }
+
+      box.innerHTML = "<div class='pulse-card'>" +
+        "<div style='display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:0.76rem;color:#94A3B8;'>" +
+        "<span>TAG: <strong style='color:#10B981'>" + escapeHtml(card.surface.tag) + "</strong> &bull; TRACE: <code>" + escapeHtml(card.trace_id) + "</code></span>" +
+        "<span>Council: <code>" + escapeHtml(card.lead_model) + "</code> &times; <code>" + escapeHtml(card.critic_model) + "</code></span></div>" +
+        "<div class='pulse-headline'>" + escapeHtml(card.surface.headline) + "</div>" +
+        "<ul class='pulse-bullets'>" + bulletsHtml + "</ul>" +
+        artifactsHtml + layersHtml + actionHtml +
+        "</div>";
+
+      box.querySelectorAll(".copy-deck-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const text = decodeURIComponent(btn.dataset.copy || "");
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch (_) {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            ta.remove();
+          }
+          showToast("Disalin ke clipboard & sinyal ELO positif dikirim.");
+          signedFetch("/v1/execute-action", "POST", {
+            model_id: card.lead_model,
+            feedback_outcome: 1.0
+          }).catch(() => {});
+        });
+      });
+
+      const approveBtn = document.getElementById("approveActionBtn");
+      if (approveBtn) {
+        approveBtn.addEventListener("click", async () => {
+          approveBtn.disabled = true;
+          try {
+            const r = await signedFetch("/v1/execute-action", "POST", {
+              action_token: approveBtn.dataset.token
+            });
+            const d = await r.json();
+            if (!r.ok || !d.ok) throw new Error(d.error || "Gagal eksekusi aksi");
+            approveBtn.textContent = "Tereksekusi";
+            showToast("Aksi Zona Kuning berhasil dijalankan & ELO diperbarui.");
+          } catch (e) {
+            approveBtn.disabled = false;
+            showToast(e.message);
+          }
+        });
+      }
+    }
+
+    document.getElementById("sendStreamBtn").addEventListener("click", async () => {
+      const prompt = document.getElementById("promptInput").value.trim();
+      if (!prompt) return showToast("Tulis prompt terlebih dahulu.");
+      const requested = Array.from(document.querySelectorAll(".art-chk:checked")).map((c) => c.value);
+      const forceCouncil = document.getElementById("forceCouncilChk").checked;
+
+      const btn = document.getElementById("sendStreamBtn");
+      const ackBox = document.getElementById("fastAckBox");
+      const cardBox = document.getElementById("finalCardContainer");
+      btn.disabled = true;
+      ackBox.style.display = "block";
+      ackBox.textContent = "Mengirim request HMAC ke /v1/nexus-stream...";
+      cardBox.innerHTML = "";
+      const t0 = performance.now();
+
+      try {
+        const res = await signedFetch("/v1/nexus-stream", "POST", {
+          prompt,
+          source_type: state.uploadedR2Key ? "file" : "text",
+          r2_source_key: state.uploadedR2Key || undefined,
+          force_council: forceCouncil,
+          requested_artifacts: requested.length ? requested : undefined
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.reason || errJson.error || ("HTTP " + res.status));
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const evt = JSON.parse(line);
+            if (evt.phase === "FAST_ACK") {
+              const dt = Math.round(performance.now() - t0);
+              document.documentElement.style.setProperty("--orb-color", evt.orb_hue || "#10B981");
+              ackBox.innerHTML = "<strong>FAST_ACK (" + dt + " ms)</strong> &bull; <code>" +
+                escapeHtml(evt.trace_id) + "</code> &bull; " + escapeHtml(evt.headline) +
+                " <em>[Queue: " + escapeHtml(evt.artifact_queued) + "]</em>";
+            } else if (evt.phase === "FINAL_CARD") {
+              renderFinalCard(evt);
+            }
+          }
+        }
+        loadVaultAdmin().catch(() => {});
+      } catch (err) {
+        ackBox.textContent = "Error: " + err.message;
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("saveProviderKeyBtn").addEventListener("click", async () => {
+      const provider = document.getElementById("providerSelect").value;
+      const detected_tier = document.getElementById("tierSelect").value;
+      const api_key = document.getElementById("providerApiKeyInput").value.trim();
+      if (!api_key) return showToast("Masukkan API Key terlebih dahulu.");
+      try {
+        const res = await signedFetch("/v1/vault-admin", "POST", {
+          action: "SET_PROVIDER_KEY",
+          provider,
+          detected_tier,
+          api_key
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || "Gagal menyimpan key");
+        document.getElementById("providerApiKeyInput").value = "";
+        showToast("Kunci " + provider + " terenkripsi AES-256-GCM.");
+        await loadVaultAdmin();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("addModelBtn").addEventListener("click", async () => {
+      const model_id = document.getElementById("newModelId").value.trim();
+      const provider = document.getElementById("newModelProvider").value;
+      if (!model_id) return showToast("Isi Model ID terlebih dahulu.");
+      try {
+        const res = await signedFetch("/v1/vault-admin", "POST", {
+          action: "UPSERT_MODEL",
+          model_id,
+          provider,
+          supports_vision: true
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || "Gagal menambah model");
+        document.getElementById("newModelId").value = "";
+        showToast("Model " + model_id + " aktif di katalog.");
+        await loadVaultAdmin();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("syncBiolabBtn").addEventListener("click", async () => {
+      try {
+        const res = await signedFetch("/v1/biolab-sync", "POST", {
+          hrv_overnight_ms: Number(document.getElementById("bioHrv").value),
+          hrv_status: document.getElementById("bioStatus").value,
+          rhr_bpm: Number(document.getElementById("bioRhr").value),
+          recovery_sleep_score: Number(document.getElementById("bioSleep").value),
+          training_load_acwr: Number(document.getElementById("bioAcwr").value),
+          readiness_index: Number(document.getElementById("bioReadiness").value)
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || "Sync gagal");
+        const pre = document.getElementById("biolabResultPre");
+        pre.style.display = "block";
+        pre.textContent = JSON.stringify(d, null, 2);
+        showToast("BioLab tersinkron ke Supabase & KV!");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("saveDnaBtn").addEventListener("click", async () => {
+      const dna_markdown = document.getElementById("dnaTextarea").value.trim();
+      if (!dna_markdown) return showToast("DNA tidak boleh kosong.");
+      try {
+        const res = await signedFetch("/v1/vault-admin", "POST", {
+          action: "UPDATE_DNA",
+          dna_markdown
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || "Update DNA gagal");
+        showToast("Core DNA diperbarui di Supabase & NEXUS_KV.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("refreshLedgerBtn").addEventListener("click", () => {
+      loadVaultAdmin().then(() => showToast("Audit ledger diperbarui.")).catch((e) => showToast(e.message));
+    });
+
+    document.getElementById("exportBootstrapMdBtn").addEventListener("click", async () => {
+      if (!state.secret) return showToast("Unlock Vault terlebih dahulu.");
+      const ts = String(Date.now());
+      const sig = await hmacHex(state.secret, ts + ".");
+      window.open("/v1/bootstrap-packet?format=md&ts=" + ts + "&sig=" + sig, "_blank");
+    });
+
+    if (state.secret) {
+      loadVaultAdmin().catch(() => {});
+    }
+  </script>
+</body>
+</html>
