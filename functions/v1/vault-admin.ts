@@ -89,9 +89,11 @@ export const onRequestGet: PagesFunction<Env, any, NexusRequestData> = async (co
     };
   });
 
+  const kvBioState = await env.NEXUS_KV.get("BIOLAB_STATE");
   return new Response(
     JSON.stringify({
       ok: true,
+      biolab_kv_state: kvBioState ? JSON.parse(kvBioState) : null,
       providers,
       models,
       system_audit_ledger: ledgerRaw,

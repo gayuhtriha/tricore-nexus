@@ -334,6 +334,22 @@
       </div>
     </header>
 
+    <!-- CLEAN BIOLAB INSIGHT STRIP (Sovereign Clean Surface) -->
+    <div id="biolabPulseStrip" style="display:none;margin-bottom:18px;padding:13px 18px;border-radius:15px;background:linear-gradient(135deg,#09141C,#0D1320);border:1px solid rgba(16,185,129,0.32);">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;">
+          <span style="font-size:0.74rem;font-weight:700;letter-spacing:0.8px;color:var(--emerald);text-transform:uppercase;">BioLab Pulse</span>
+          <span style="font-size:0.85rem;">Readiness <strong id="stripReadiness" style="color:#34D399;">--</strong></span>
+          <span style="font-size:0.83rem;color:var(--muted);">HRV <strong id="stripHrv" style="color:var(--text);">--</strong></span>
+          <span style="font-size:0.83rem;color:var(--muted);">RHR <strong id="stripRhr" style="color:var(--text);">--</strong></span>
+          <span style="font-size:0.83rem;color:var(--muted);">Tidur <strong id="stripSleep" style="color:var(--text);">--</strong></span>
+          <span style="font-size:0.83rem;color:var(--muted);">ACWR <strong id="stripAcwr" style="color:var(--text);">--</strong></span>
+        </div>
+        <a id="stripBiolabLink" href="https://gayuh-biolab.pages.dev" target="_blank" rel="noopener" style="font-size:0.8rem;font-weight:700;color:var(--emerald);text-decoration:none;padding:5px 11px;border-radius:8px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);">Buka BioLab Penuh &nearr;</a>
+      </div>
+      <div id="stripInsightText" style="margin-top:7px;font-size:0.83rem;color:#CBD5E1;"></div>
+    </div>
+
     <nav class="tabs">
       <button class="tab-btn active" data-tab="streamView">1. Nexus Stream &amp; Synthesis</button>
       <button class="tab-btn" data-tab="vaultView">2. LLM Vault &amp; Meritocracy</button>
@@ -457,8 +473,25 @@
 
         <div class="card">
           <h2>Core Identity DNA (L3 KV Capsule)</h2>
-          <textarea id="dnaTextarea" rows="5" style="width:100%;"></textarea>
+          <textarea id="dnaTextarea" rows="4" style="width:100%;"></textarea>
           <button id="saveDnaBtn" style="margin-top:10px;">Update Core DNA &amp; Sync KV</button>
+
+          <h2 style="margin-top:20px;">Proactive Mobile Push Notifications (HP)</h2>
+          <p style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">
+            Kirim otomatis insight kesiapan pagi (07:45 WIB) &amp; peringatan beban latihan ke HP via aplikasi ntfy (Android/iOS gratis tanpa akun) atau Telegram.
+          </p>
+          <div style="display:grid;gap:8px;">
+            <input type="text" id="pushNtfyTopic" placeholder="Nama topik unik ntfy di HP (mis. gayuh-nexus-biolab-99x)" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input type="password" id="pushTgToken" placeholder="Telegram Bot Token (opsional)" />
+              <input type="text" id="pushTgChatId" placeholder="Telegram Chat ID (opsional)" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="savePushCfgBtn">Simpan Kanal Push</button>
+              <button class="secondary" id="testPushBtn">Kirim Tes Push ke HP</button>
+              <button class="secondary" id="enableBrowserNotifBtn">Aktifkan Notif Browser</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -550,6 +583,22 @@
       const badge = document.getElementById("authBadge");
       badge.textContent = "VAULT UNLOCKED";
       badge.classList.remove("locked");
+      // Render Clean BioLab Insight Strip
+      const bk = data.biolab_kv_state || (data.biolab_recent && data.biolab_recent[0]);
+      if (bk) {
+        const strip = document.getElementById("biolabPulseStrip");
+        strip.style.display = "block";
+        const sm = bk.summary || {};
+        document.getElementById("stripReadiness").textContent = (bk.readiness_index ?? "--") + "/100";
+        document.getElementById("stripHrv").textContent = (bk.hrv_overnight_ms ?? "--") + " ms (" + (bk.hrv_status || "-") + ")";
+        document.getElementById("stripRhr").textContent = (bk.rhr_bpm ?? "--") + " bpm";
+        document.getElementById("stripSleep").textContent = (sm.sleep_hours ? sm.sleep_hours + "j / " : "") + "skor " + (bk.recovery_sleep_score ?? "--");
+        document.getElementById("stripAcwr").textContent = bk.training_load_acwr ?? "--";
+        document.getElementById("stripInsightText").textContent = sm.ai_recommendation || sm.insight_headline || ("Data per " + (bk.metric_date || "-"));
+        if (sm.biolab_dashboard_url) {
+          document.getElementById("stripBiolabLink").href = sm.biolab_dashboard_url;
+        }
+      }
 
       // Render providers
       const provHtml = [
@@ -927,6 +976,39 @@
       const ts = String(Date.now());
       const sig = await hmacHex(state.secret, ts + ".");
       window.open("/v1/bootstrap-packet?format=md&ts=" + ts + "&sig=" + sig, "_blank");
+    });
+
+
+    document.getElementById("savePushCfgBtn").addEventListener("click", async () => {
+      try {
+        const res = await signedFetch("/v1/push-notify", "POST", {
+          action: "CONFIGURE_CHANNELS",
+          ntfy_topic: document.getElementById("pushNtfyTopic").value,
+          telegram_bot_token: document.getElementById("pushTgToken").value,
+          telegram_chat_id: document.getElementById("pushTgChatId").value
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || "Gagal menyimpan kanal push");
+        showToast("Kanal Push Notifikasi HP tersimpan di NEXUS_KV.");
+      } catch (e) { showToast(e.message); }
+    });
+
+    document.getElementById("testPushBtn").addEventListener("click", async () => {
+      try {
+        const res = await signedFetch("/v1/push-notify", "POST", { action: "TEST_PUSH" });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || "Gagal tes push");
+        if (typeof Notification !== "undefined" && Notification.permission === "granted" && d.preview) {
+          new Notification(d.preview.title, { body: d.preview.body });
+        }
+        showToast("Tes Push dikirim (" + d.delivered + " kanal eksternal + browser).");
+      } catch (e) { showToast(e.message); }
+    });
+
+    document.getElementById("enableBrowserNotifBtn").addEventListener("click", async () => {
+      if (typeof Notification === "undefined") return showToast("Browser ini tidak mendukung Web Notification.");
+      const perm = await Notification.requestPermission();
+      showToast("Izin notifikasi browser: " + perm);
     });
 
     if (state.secret) {

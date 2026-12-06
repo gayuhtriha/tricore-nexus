@@ -40,7 +40,7 @@ export const onRequest: PagesFunction<Env, any, NexusRequestData> = async (conte
   const url = new URL(request.url);
   const path = url.pathname;
 
-  // 1. /v1/r2-object supports time-bound HMAC signed query URLs (for direct streaming downloads/uploads)
+  // 1. /v1/r2-object supports time-bound HMAC signed query URLs
   if (path.endsWith("/v1/r2-object")) {
     const key = url.searchParams.get("key") || "";
     const exp = url.searchParams.get("exp");
@@ -57,18 +57,19 @@ export const onRequest: PagesFunction<Env, any, NexusRequestData> = async (conte
       for (const [k, v] of Object.entries(CORS_HEADERS)) nextHeaders.set(k, v);
       return new Response(resp.body, { status: resp.status, headers: nextHeaders });
     }
-    // If no query signature, fall through to header HMAC verification (for GET/HEAD metadata)
     if (request.method === "PUT") {
       return unauthorizedResponse("PUT_R2_REQUIRES_SIGNED_UPLOAD_URL");
     }
   }
 
-  // 2. /v1/biolab-sync accepts X-Biolab-Token OR standard Device HMAC
-  if (path.endsWith("/v1/biolab-sync")) {
+  // 2. /v1/biolab-sync & /v1/push-notify accept X-Biolab-Token OR standard Device HMAC
+  if (path.endsWith("/v1/biolab-sync") || path.endsWith("/v1/push-notify")) {
     const bioToken = request.headers.get("X-Biolab-Token");
     if (bioToken && env.BIOLAB_SYNC_TOKEN && timingSafeEqualStr(bioToken.trim(), env.BIOLAB_SYNC_TOKEN)) {
       context.data.authMode = "BIOLAB_TOKEN";
-      context.data.rawBody = request.method === "GET" ? "" : await request.text();
+      const isBinaryUpload = url.searchParams.get("mode") === "upload_session";
+      context.data.rawBody =
+        request.method === "GET" || isBinaryUpload ? "" : await request.text();
       const resp = await context.next();
       const nextHeaders = new Headers(resp.headers);
       for (const [k, v] of Object.entries(CORS_HEADERS)) nextHeaders.set(k, v);

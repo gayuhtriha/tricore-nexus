@@ -70,9 +70,10 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   (async () => {
     try {
       // PHASE 1: KV Fast Pulse (<1.5s)
-      const [kvDnaRaw, kvBioRaw] = await Promise.all([
+      const [kvDnaRaw, kvBioRaw, kvBioFullRaw] = await Promise.all([
         env.NEXUS_KV.get("CORE_DNA"),
         env.NEXUS_KV.get("BIOLAB_STATE"),
+        env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT"),
       ]);
 
       let coreDnaText =
@@ -141,9 +142,19 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
       const roster = await resolveCouncilRoster(env, unified?.models || []);
       const shieldedInput = wrapUntrustedInput(body.source_type || "text", rawPrompt);
 
+      let biolabDeepCapsule: unknown = null;
+      if (kvBioFullRaw && (triage.domain === "BIOLAB" || /\b(kesehatan|tidur|hrv|lari|tenis|olahraga|latihan|pulih|stres|lelah|badan|fisik|mcu|jantung|langkah|kalori|jadwal)\b/i.test(rawPrompt))) {
+        try {
+          biolabDeepCapsule = JSON.parse(kvBioFullRaw);
+        } catch {
+          biolabDeepCapsule = kvBioFullRaw.slice(0, 12000);
+        }
+      }
       const contextDigest = JSON.stringify(
         {
           bio_readiness: readinessIndex,
+          biolab_state: kvBioRaw ? JSON.parse(kvBioRaw) : unified?.bio,
+          ...(biolabDeepCapsule ? { biolab_100pct_context: biolabDeepCapsule } : {}),
           defer_high_risk: bioGov.shouldDeferHighRisk,
           matched_entities: unified?.entities || [],
           relevant_memories: (unified?.memories || []).slice(0, 4),
