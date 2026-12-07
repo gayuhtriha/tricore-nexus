@@ -233,10 +233,19 @@ export async function callCognitiveModel(
         }
       };
 
-      let activeGeminiId = model.model_id;
+      const normalizeGem = (id: string) =>
+        id === "gemini-3.8-flash"
+          ? "gemini-2.5-flash"
+          : id === "gemini-3.5-flash-lite"
+          ? "gemini-2.5-flash-lite"
+          : id;
+      const chain = Array.from(
+        new Set([normalizeGem(model.model_id), "gemini-2.5-flash", "gemini-2.0-flash"]),
+      );
+      let activeGeminiId = chain[0]!;
       let resp = await tryGeminiModel(activeGeminiId);
-      if (!resp.ok && activeGeminiId !== "gemini-3.5-flash-lite") {
-        activeGeminiId = "gemini-3.5-flash-lite";
+      for (let idx = 1; !resp.ok && (resp.status === 404 || resp.status === 400) && idx < chain.length; idx++) {
+        activeGeminiId = chain[idx]!;
         resp = await tryGeminiModel(activeGeminiId);
       }
       if (!resp.ok) {
