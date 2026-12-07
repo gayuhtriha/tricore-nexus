@@ -16,6 +16,8 @@ export interface Env {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   PROJECT_SLUG?: string;
+  GITHUB_DISPATCH_TOKEN?: string;
+  GITHUB_BIOLAB_REPO?: string;
 }
 
 export interface NexusRequestData {

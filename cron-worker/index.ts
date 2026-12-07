@@ -3,6 +3,8 @@ import { encryptVaultSecret, sha256Hex, timingSafeEqualStr, verifyNexusHmac } fr
 import { logAuditLedger, sbInsert, sbSelect, sbUpdate } from "../functions/lib/supabase";
 import type { Env } from "../functions/lib/types";
 
+const BIOLAB_CRONS = new Set(["45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"]);
+
 interface MaintenanceSummary {
   ran_at: string;
   trigger: string;
@@ -12,6 +14,113 @@ interface MaintenanceSummary {
   kv_biolab_synced: boolean;
   dlq_retried: number;
   dlq_recovered: number;
+}
+
+interface BiolabDispatchSummary {
+  ran_at: string;
+  cron: string;
+  dispatched: boolean;
+  skipped_recent: boolean;
+  http_status: number | null;
+  detail: string;
+}
+
+async function dispatchBiolabSync(
+  env: Env,
+  cronSource: string,
+  force = false
+): Promise<BiolabDispatchSummary> {
+  const startedAt = Date.now();
+  const ghToken = (env.GITHUB_DISPATCH_TOKEN || "").trim();
+  const repo = (env.GITHUB_BIOLAB_REPO || "gayuhtriha/gayuh_personal_biolab").trim();
+
+  if (!ghToken) {
+    return {
+      ran_at: new Date().toISOString(),
+      cron: cronSource,
+      dispatched: false,
+      skipped_recent: false,
+      http_status: null,
+      detail: "GITHUB_DISPATCH_TOKEN belum disetel pada Cron Worker",
+    };
+  }
+
+  // Deduplicate if GitHub's native schedule already finished a sync in the last 20 minutes
+  if (!force) {
+    try {
+      const stObj = await env.VAULT_R2.get("biolab/state/sync_status.json");
+      if (stObj) {
+        const st = (await stObj.json()) as { status?: string; finishedAt?: string };
+        if (st.status === "sukses" && st.finishedAt) {
+          const finMs = Date.parse(st.finishedAt);
+          if (Number.isFinite(finMs) && Date.now() - finMs < 20 * 60_000) {
+            return {
+              ran_at: new Date().toISOString(),
+              cron: cronSource,
+              dispatched: false,
+              skipped_recent: true,
+              http_status: 200,
+              detail: `Dilewati: sinkron baru saja selesai pada ${st.finishedAt}`,
+            };
+          }
+        }
+      }
+    } catch {
+      // Proceed with dispatch if R2 check fails
+    }
+  }
+
+  const res = await fetch(
+    `https://api.github.com/repos/${repo}/actions/workflows/biolab-sync.yml/dispatches`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${ghToken}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "User-Agent": "TriCore-Nexus-Precision-Cron/1.0",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          trigger: "otomatis",
+          days: "0",
+        },
+      }),
+    }
+  );
+
+  const ok = res.status === 204 || res.ok;
+  const detail = ok
+    ? `Berhasil memicu workflow_dispatch otomatis di ${repo} (HTTP ${res.status})`
+    : `Gagal memicu workflow_dispatch (HTTP ${res.status}): ${(await res.text()).slice(0, 140)}`;
+
+  try {
+    await logAuditLedger(env, {
+      trace_id: `biocron_${Date.now()}`,
+      event_status: ok ? "OK" : "DEGRADED_FALLBACK",
+      latency_ms: Date.now() - startedAt,
+      summary: `BioLab Precision Cron (${cronSource}): ${detail}`,
+      raw_payload: {
+        cron: cronSource,
+        dispatched: ok,
+        http_status: res.status,
+      },
+      resolved: ok,
+    });
+  } catch {
+    // Non-blocking audit log
+  }
+
+  return {
+    ran_at: new Date().toISOString(),
+    cron: cronSource,
+    dispatched: ok,
+    skipped_recent: false,
+    http_status: res.status,
+    detail,
+  };
 }
 
 async function runMaintenanceCycle(env: Env, trigger: string): Promise<MaintenanceSummary> {
@@ -157,8 +266,26 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
   };
 }
 
+async function isAuthorizedRequest(request: Request, env: Env, rawBody: string): Promise<boolean> {
+  const bioHeader = request.headers.get("X-Biolab-Token");
+  if (bioHeader && env.BIOLAB_SYNC_TOKEN && timingSafeEqualStr(bioHeader.trim(), env.BIOLAB_SYNC_TOKEN)) {
+    return true;
+  }
+  const hmacCheck = await verifyNexusHmac(
+    env.DEVICE_HMAC_SECRET,
+    request.headers.get("X-Nexus-Timestamp"),
+    request.headers.get("X-Nexus-Signature"),
+    rawBody
+  );
+  return hmacCheck.ok;
+}
+
 export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (BIOLAB_CRONS.has(event.cron)) {
+      ctx.waitUntil(dispatchBiolabSync(env, event.cron, false));
+      return;
+    }
     ctx.waitUntil(runMaintenanceCycle(env, `cron:${event.cron}`));
   },
 
@@ -170,30 +297,31 @@ export default {
         JSON.stringify({
           ok: true,
           worker: "tricore-nexus-cron",
-          schedule: "0 20 */3 * *",
+          schedules: ["0 20 */3 * *", "45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"],
+          biolab_dispatch_ready: Boolean(env.GITHUB_DISPATCH_TOKEN),
         }),
         { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
       );
     }
 
-    if (request.method === "POST" && url.pathname === "/run") {
-      const bioHeader = request.headers.get("X-Biolab-Token");
+    if (request.method === "POST" && url.pathname === "/dispatch-biolab") {
       const rawBody = await request.text();
-      let authorized = false;
-
-      if (bioHeader && env.BIOLAB_SYNC_TOKEN && timingSafeEqualStr(bioHeader.trim(), env.BIOLAB_SYNC_TOKEN)) {
-        authorized = true;
-      } else {
-        const hmacCheck = await verifyNexusHmac(
-          env.DEVICE_HMAC_SECRET,
-          request.headers.get("X-Nexus-Timestamp"),
-          request.headers.get("X-Nexus-Signature"),
-          rawBody
-        );
-        authorized = hmacCheck.ok;
+      if (!(await isAuthorizedRequest(request, env, rawBody))) {
+        return new Response(JSON.stringify({ ok: false, error: "UNAUTHORIZED" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        });
       }
+      const result = await dispatchBiolabSync(env, "manual_precision_probe", true);
+      return new Response(JSON.stringify({ ok: result.dispatched, result }), {
+        status: result.dispatched ? 200 : 502,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
 
-      if (!authorized) {
+    if (request.method === "POST" && url.pathname === "/run") {
+      const rawBody = await request.text();
+      if (!(await isAuthorizedRequest(request, env, rawBody))) {
         return new Response(JSON.stringify({ ok: false, error: "UNAUTHORIZED" }), {
           status: 401,
           headers: { "Content-Type": "application/json; charset=utf-8" },

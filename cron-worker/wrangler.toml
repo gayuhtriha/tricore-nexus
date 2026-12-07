@@ -3,7 +3,12 @@ main = "index.ts"
 compatibility_date = "2025-02-14"
 
 [triggers]
-crons = ["0 20 */3 * *"]
+# 1. 0 20 */3 * *  -> Pemeliharaan memori & heartbeat Supabase tiap 3 hari (03:00 WIB)
+# 2. 45 0 * * *    -> Presisi 07:45 WIB (Sinkron pagi BioLab)
+# 3. 30 5 * * *    -> Presisi 12:30 WIB (Sinkron siang BioLab)
+# 4. 0 11 * * *    -> Presisi 18:00 WIB (Sinkron sore BioLab)
+# 5. 30 16 * * *   -> Presisi 23:30 WIB (Sinkron malam BioLab)
+crons = ["0 20 */3 * *", "45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"]
 
 [ai]
 binding = "AI"
