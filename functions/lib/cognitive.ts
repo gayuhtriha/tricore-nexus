@@ -189,6 +189,7 @@ export async function callCognitiveModel(
         { role: "user", content: userPrompt },
       ],
       max_tokens: maxTokens,
+        output_config: { effort: /haiku/i.test(String(model || modelId || '')) ? 'low' : 'medium' },
       temperature: 0.25,
     })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
     const txt =
@@ -234,13 +235,13 @@ export async function callCognitiveModel(
       };
 
       const normalizeGem = (id: string) =>
-        id === "gemini-3.8-flash"
-          ? "gemini-2.5-flash"
+        id === "claude-haiku-5-5"
+          ? "gemini-3.5-flash-lite"
           : id === "gemini-3.5-flash-lite"
-          ? "gemini-2.5-flash-lite"
+          ? "gemini-3.5-flash-lite-lite"
           : id;
       const chain = Array.from(
-        new Set([normalizeGem(model.model_id), "gemini-2.5-flash", "gemini-2.0-flash"]),
+        new Set([normalizeGem(model.model_id), "gemini-3.5-flash-lite", "gemini-2.0-flash"]),
       );
       let activeGeminiId = chain[0]!;
       let resp = await tryGeminiModel(activeGeminiId);

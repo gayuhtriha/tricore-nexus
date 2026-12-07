@@ -8,6 +8,23 @@ import { sha256Hex } from "../lib/crypto";
 import { logAuditLedger, sbInsert, sbRpc } from "../lib/supabase";
 import type { Env, NexusRequestData, UnifiedContextResponse } from "../lib/types";
 
+
+// [NexusV12StreamSanitizer] Zero-logger TTS & answer filter + timestamp-safe sentence splitter
+function __cleanAnswerV12(raw) {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/\blogger\s*\{[\s\S]*$/i, '')
+    .replace(/\{\s*["']event["']\s*:[\s\S]*$/i, '')
+    .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[\s\S]*["']data["']\s*:\s*\{[\s\S]*$/i, '')
+    .trim();
+}
+function __cleanTtsSentenceV12(s) {
+  if (!s) return '';
+  const t = String(s).trim();
+  if (/\blogger\s*\{/i.test(t) || /["']event["']\s*:\s*["']/i.test(t) || /^\d{3,6}(?:Z|[+-]\d{2}:\d{2})["']?\s*,\s*["']data["']/i.test(t) || /["']data["']\s*:\s*\{\s*["'](?:hrv|rhr|readiness)["']/i.test(t)) return '';
+  return __cleanAnswerV12(t).replace(/\*\*(.+?)\*\*/g, '$1').replace(/[*`#]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 interface BiolabChatRequest {
   prompt?: string;
   system_instruction?: string;

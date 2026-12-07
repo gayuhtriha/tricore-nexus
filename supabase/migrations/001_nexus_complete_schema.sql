@@ -45,10 +45,10 @@ create table if not exists public.frontier_models (
 );
 
 insert into public.frontier_models (model_id, provider, supports_vision, min_tier, global_reasoning_score, global_speed_score) values
-  ('gemini-2.5-flash', 'gemini', true, 'FREE', 90.00, 96.00),
-  ('gemini-2.5-pro', 'gemini', true, 'FREE', 95.00, 84.00),
-  ('claude-sonnet-4-20250514', 'claude', true, 'HYBRID_CREDITS', 96.00, 88.00),
-  ('gpt-4.1-mini', 'openai', true, 'HYBRID_CREDITS', 91.00, 94.00)
+  ('gemini-3.5-flash-lite', 'gemini', true, 'FREE', 90.00, 96.00),
+  ('claude-sonnet-5-5', 'gemini', true, 'FREE', 95.00, 84.00),
+  ('claude-sonnet-5-5', 'claude', true, 'HYBRID_CREDITS', 96.00, 88.00),
+  ('gpt-6-luna', 'openai', true, 'HYBRID_CREDITS', 91.00, 94.00)
 on conflict (model_id) do nothing;
 
 -- 4. Registri Entitas Multi-Proyek & Domain Hidup
@@ -252,10 +252,10 @@ end;
 $$;
 
 -- Dec-2026 Active Gemini Frontier Model Catalog Alignment
-update public.frontier_models set is_active = false where model_id in ('gemini-2.5-flash', 'gemini-2.5-pro');
+update public.frontier_models set is_active = false where model_id in ('gemini-3.5-flash-lite', 'claude-sonnet-5-5');
 insert into public.frontier_models (model_id, provider, supports_vision, min_tier, global_reasoning_score, global_speed_score, is_active) values
   ('gemini-3.5-flash-lite', 'gemini', true, 'FREE', 93.00, 97.00, true),
-  ('gemini-3.8-flash', 'gemini', true, 'FREE', 96.00, 92.00, true)
+  ('claude-haiku-5-5', 'gemini', true, 'FREE', 96.00, 92.00, true)
 on conflict (model_id) do update set is_active = true, updated_at = now();
 
 -- Lock out anon & authenticated roles completely, grant full table/sequence/function privileges strictly to service_role
