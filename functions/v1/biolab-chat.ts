@@ -54,12 +54,12 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
 
   let body: BiolabChatRequest = {};
   try {
-    body = data.rawBody ? (JSON.parse(data.rawBody) as BiolabChatRequest) : {};
+    body = (data?.rawBody ? (JSON.parse(data.rawBody) as BiolabChatRequest) : await context.request.json().catch(() => ({})));
   } catch {
     return Response.json({ ok: false, error: "INVALID_JSON" }, { status: 400 });
   }
 
-  const fullPrompt = (body.prompt || "").trim();
+  const fullPrompt = (body.question || body.prompt || (body as any).raw_question || "").trim();
   if (!fullPrompt) {
     return Response.json({ ok: false, error: "EMPTY_PROMPT" }, { status: 400 });
   }
