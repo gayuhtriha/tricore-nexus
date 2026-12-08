@@ -5,12 +5,33 @@ import {
   consolidateAndValidateVault150,
   hardPurgeInactiveVault161,
   purgeQaProbes160,
+  runRetrievalEval161,
 } from "../functions/lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert, sbSelect, sbUpdate } from "../functions/lib/supabase";
 import type { Env } from "../functions/lib/types";
 
 const BIOLAB_CRONS = new Set(["45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"]);
 const R2_UPLOADS_TTL_MS = 30 * 86_400_000; // 30-day TTL strictly for temporary uploads/*
+const WEEKLY_EVAL_INTERVAL_MS = 7 * 86_400_000; // 7-day cadence ($0 Workers AI bge-m3 + Supabase pgvector)
+const WEEKLY_EVAL_KV_KEY = "RETRIEVAL_EVAL_WEEKLY_STATE_V161";
+const MIN_PRECISION_AT_5 = 0.85;
+const MAX_P95_LATENCY_MS = 2000;
+
+interface WeeklyRetrievalEvalSummary {
+  executed: boolean;
+  skipped_not_due: boolean;
+  healthy: boolean;
+  ran_at: string;
+  next_due_at: string;
+  schedule_note: string;
+  cost_usd: number;
+  trace_id: string | null;
+  precision_at_5: number;
+  hits_at_5: number;
+  total_cases: number;
+  p50_ms: number;
+  p95_ms: number;
+}
 
 interface MaintenanceSummary {
   ran_at: string;
@@ -30,6 +51,7 @@ interface MaintenanceSummary {
   };
   qa_probes_purged: number;
   r2_expired_uploads_deleted: number;
+  weekly_retrieval_eval: WeeklyRetrievalEvalSummary;
   proactive_briefing: {
     mode: "morning" | "evening" | "anomaly" | "steady";
     anomalies: string[];
@@ -47,6 +69,7 @@ interface BiolabDispatchSummary {
   skipped_recent: boolean;
   http_status: number | null;
   detail: string;
+  weekly_retrieval_eval?: WeeklyRetrievalEvalSummary | null;
 }
 
 async function sendConfiguredPush(
@@ -98,6 +121,127 @@ async function sendConfiguredPush(
     }
   } catch {}
   return sent;
+}
+
+/* Weekly $0 Retrieval Health Guard: Runs every Sunday 07:45 WIB (45 0 * * *) or whenever >= 7 days elapsed */
+async function maybeRunWeeklyRetrievalEval(
+  env: Env,
+  trigger: string,
+  forceEval = false
+): Promise<WeeklyRetrievalEvalSummary> {
+  const nowMs = Date.now();
+  const wibDate = new Date(nowMs + 7 * 3600_000);
+  const isSundayMorningCron = trigger === "45 0 * * *" && wibDate.getUTCDay() === 0;
+  const scheduleNote = "Otomatis setiap Minggu 07:45 WIB (atau setiap 7 hari) tanpa biaya LLM ($0)";
+
+  let prevState: Record<string, any> | null = null;
+  try {
+    const rawPrev = await env.NEXUS_KV.get(WEEKLY_EVAL_KV_KEY);
+    if (rawPrev) prevState = JSON.parse(rawPrev);
+  } catch {}
+
+  const lastRanMs = prevState?.ran_at ? Date.parse(String(prevState.ran_at)) : 0;
+  const ageMs = lastRanMs > 0 ? nowMs - lastRanMs : Number.POSITIVE_INFINITY;
+  const isDue =
+    forceEval ||
+    !Number.isFinite(lastRanMs) ||
+    lastRanMs <= 0 ||
+    ageMs >= WEEKLY_EVAL_INTERVAL_MS ||
+    (isSundayMorningCron && ageMs >= 20 * 3600_000);
+
+  if (!isDue && prevState) {
+    return {
+      executed: false,
+      skipped_not_due: true,
+      healthy: Boolean(prevState.healthy ?? true),
+      ran_at: String(prevState.ran_at),
+      next_due_at: String(prevState.next_due_at || new Date(lastRanMs + WEEKLY_EVAL_INTERVAL_MS).toISOString()),
+      schedule_note: scheduleNote,
+      cost_usd: 0,
+      trace_id: prevState.trace_id || null,
+      precision_at_5: Number(prevState.precision_at_5 ?? 1),
+      hits_at_5: Number(prevState.hits_at_5 ?? 6),
+      total_cases: Number(prevState.total_cases ?? 6),
+      p50_ms: Number(prevState.p50_ms ?? 0),
+      p95_ms: Number(prevState.p95_ms ?? 0),
+    };
+  }
+
+  const ev = await runRetrievalEval161(env as any);
+  const healthy = ev.precision_at_5 >= MIN_PRECISION_AT_5 && ev.p95_ms <= MAX_P95_LATENCY_MS;
+  const traceId = `reteval_${nowMs}`;
+  const ranIso = new Date(nowMs).toISOString();
+  const nextDueIso = new Date(nowMs + WEEKLY_EVAL_INTERVAL_MS).toISOString();
+
+  const summaryLine = `Weekly Retrieval Eval v1.6.1 ($0 · ${trigger}): precision@5=${ev.precision_at_5} (${ev.hits_at_5}/${ev.total_cases}), p50=${ev.p50_ms}ms, p95=${ev.p95_ms}ms [${healthy ? "HEALTHY" : "BELOW_THRESHOLD"}]`;
+
+  await logAuditLedger(env, {
+    trace_id: traceId,
+    lead_model: "@cf/baai/bge-m3",
+    critic_model: "pgvector-hnsw-1024",
+    event_status: healthy ? "OK" : "DEGRADED_FALLBACK",
+    latency_ms: ev.p95_ms,
+    summary: summaryLine,
+    raw_payload: {
+      trigger,
+      cost_usd: 0,
+      healthy,
+      thresholds: {
+        min_precision_at_5: MIN_PRECISION_AT_5,
+        max_p95_ms: MAX_P95_LATENCY_MS,
+      },
+      precision_at_5: ev.precision_at_5,
+      hits_at_5: ev.hits_at_5,
+      total_cases: ev.total_cases,
+      p50_ms: ev.p50_ms,
+      p95_ms: ev.p95_ms,
+      cases: ev.cases,
+      next_due_at: nextDueIso,
+    },
+    resolved: healthy,
+  });
+
+  const savedRecord = {
+    version: "1.6.1",
+    trace_id: traceId,
+    trigger,
+    healthy,
+    cost_usd: 0,
+    ran_at: ranIso,
+    next_due_at: nextDueIso,
+    schedule_note: scheduleNote,
+    thresholds: {
+      min_precision_at_5: MIN_PRECISION_AT_5,
+      max_p95_ms: MAX_P95_LATENCY_MS,
+    },
+    ...ev,
+  };
+  await env.NEXUS_KV.put(WEEKLY_EVAL_KV_KEY, JSON.stringify(savedRecord));
+
+  if (!healthy && !forceEval) {
+    await sendConfiguredPush(
+      env,
+      `Peringatan Retrieval Memori Nexus (precision@5=${ev.precision_at_5})`,
+      `Evaluasi mingguan mendeteksi penurunan kualitas atau latensi indeks pgvector: precision@5=${ev.precision_at_5} (${ev.hits_at_5}/${ev.total_cases}), p95=${ev.p95_ms} ms.`,
+      "https://tricore-nexus.pages.dev"
+    ).catch(() => {});
+  }
+
+  return {
+    executed: true,
+    skipped_not_due: false,
+    healthy,
+    ran_at: ranIso,
+    next_due_at: nextDueIso,
+    schedule_note: scheduleNote,
+    cost_usd: 0,
+    trace_id: traceId,
+    precision_at_5: ev.precision_at_5,
+    hits_at_5: ev.hits_at_5,
+    total_cases: ev.total_cases,
+    p50_ms: ev.p50_ms,
+    p95_ms: ev.p95_ms,
+  };
 }
 
 /* SRV-FEAT-04: Proactive Morning/Evening Briefing & Physiology Anomaly Detector */
@@ -235,6 +379,12 @@ async function dispatchBiolabSync(
   const ghToken = (env.GITHUB_DISPATCH_TOKEN || "").trim();
   const repo = (env.GITHUB_BIOLAB_REPO || "gayuhtriha/gayuh_personal_biolab").trim();
 
+  // Check if Sunday morning 07:45 WIB (or >= 7 days elapsed) weekly $0 retrieval eval is due
+  let weeklyEvalSummary: WeeklyRetrievalEvalSummary | null = null;
+  if (cronSource === "45 0 * * *") {
+    weeklyEvalSummary = await maybeRunWeeklyRetrievalEval(env, cronSource, false).catch(() => null);
+  }
+
   if (!ghToken) {
     return {
       ran_at: new Date().toISOString(),
@@ -243,6 +393,7 @@ async function dispatchBiolabSync(
       skipped_recent: false,
       http_status: null,
       detail: "GITHUB_DISPATCH_TOKEN belum disetel pada Cron Worker",
+      weekly_retrieval_eval: weeklyEvalSummary,
     };
   }
 
@@ -262,6 +413,7 @@ async function dispatchBiolabSync(
               skipped_recent: true,
               http_status: 200,
               detail: `Dilewati: sinkron baru saja selesai pada ${st.finishedAt} (proactive briefing diperbarui)`,
+              weekly_retrieval_eval: weeklyEvalSummary,
             };
           }
         }
@@ -277,7 +429,7 @@ async function dispatchBiolabSync(
         Authorization: `Bearer ${ghToken}`,
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
-        "User-Agent": "TriCore-Nexus-Precision-Cron/1.6.0",
+        "User-Agent": "TriCore-Nexus-Precision-Cron/1.6.1",
         "X-GitHub-Api-Version": "2022-11-28",
       },
       body: JSON.stringify({
@@ -295,7 +447,6 @@ async function dispatchBiolabSync(
     ? `Berhasil memicu workflow_dispatch otomatis di ${repo} (HTTP ${res.status})`
     : `Gagal memicu workflow_dispatch (HTTP ${res.status}): ${(await res.text()).slice(0, 140)}`;
 
-  // Generate proactive briefing from current state & refresh anomalies
   await buildAndPublishProactiveBriefing(env, cronSource, cronSource === "45 0 * * *" || cronSource === "30 16 * * *").catch(() => {});
 
   try {
@@ -320,6 +471,7 @@ async function dispatchBiolabSync(
     skipped_recent: false,
     http_status: res.status,
     detail,
+    weekly_retrieval_eval: weeklyEvalSummary,
   };
 }
 
@@ -339,7 +491,7 @@ async function collectExpiredR2Uploads(env: Env): Promise<number> {
   return deleted;
 }
 
-async function runMaintenanceCycle(env: Env, trigger: string): Promise<MaintenanceSummary> {
+async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false): Promise<MaintenanceSummary> {
   const startedAt = Date.now();
   let keysEncrypted = 0;
   let kvDnaSynced = false;
@@ -390,7 +542,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     kvDnaSynced = true;
   }
 
-  // 3. SRV-FEAT-03: Auto-backfill longitudinal Garmin history from VAULT_R2 if biolab_daily_metrics has < 15 rows
+  // 3. Auto-backfill longitudinal Garmin history from VAULT_R2 if biolab_daily_metrics has < 15 rows
   const recentBioRows = await sbSelect<Record<string, any>>(
     env,
     "biolab_daily_metrics",
@@ -402,7 +554,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     if (bf?.ok) historyBackfilledDays = bf.upserted_days;
   }
 
-  // 4. SRV-BUG-05 Fix: Sync BIOLAB_STATE to NEXUS_KV while PRESERVING existing summary (or enriching from snapshot.json)!
+  // 4. Sync BIOLAB_STATE to NEXUS_KV while PRESERVING existing summary
   const latestBioRow =
     recentBioRows[0] ||
     (
@@ -460,7 +612,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     kvBiolabSynced = true;
   }
 
-  // 5. SRV-FEAT-05: Autonomous Memory Vault Compaction, Multi-Tag QA Probe Cleaner, & R2 30-Day Ephemeral Uploads GC
+  // 5. Autonomous Memory Vault Compaction, QA Cleaner, Hard-Purge Inactive Vectors & R2 30-Day Ephemeral Uploads GC
   const [compaction, qaPurge, r2Deleted] = await Promise.all([
     consolidateAndValidateVault150(env as any).catch(() => ({
       sterilized_legacy: 0,
@@ -477,11 +629,15 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     })),
     collectExpiredR2Uploads(env),
   ]);
+  await hardPurgeInactiveVault161(env as any).catch(() => {});
 
-  // 6. SRV-FEAT-04: Refresh Proactive Briefing & Physiology Anomaly Detector
+  // 6. Weekly $0 Automated Retrieval Evaluation (precision@5 & p95 latency logged to system_audit_ledger)
+  const weeklyEval = await maybeRunWeeklyRetrievalEval(env, trigger, forceEval);
+
+  // 7. Refresh Proactive Briefing & Physiology Anomaly Detector
   const briefing = await buildAndPublishProactiveBriefing(env, trigger, false);
 
-  // 7. Dead-Letter Queue (QUEUED_DLQ) Retry Processor
+  // 8. Dead-Letter Queue (QUEUED_DLQ) Retry Processor
   const dlqItems = await sbSelect<{
     id: number;
     trace_id: string;
@@ -534,7 +690,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     trace_id: `cron_${Date.now()}`,
     event_status: "OK",
     latency_ms: Date.now() - startedAt,
-    summary: `Cron v1.6.1 (${trigger}): summary_kept=${summaryPreserved}, backfill=${historyBackfilledDays}, qa_purged=${qaPurge.total_purged}, r2_gc=${r2Deleted}, anomalies=${briefing.anomalies.length}`,
+    summary: `Cron v1.6.1 (${trigger}): summary_kept=${summaryPreserved}, eval_exec=${weeklyEval.executed} (p@5=${weeklyEval.precision_at_5}, p95=${weeklyEval.p95_ms}ms), qa_purged=${qaPurge.total_purged}, r2_gc=${r2Deleted}`,
     raw_payload: {
       trigger,
       keys_encrypted: keysEncrypted,
@@ -543,6 +699,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
       compaction,
       qa_purged: qaPurge.total_purged,
       r2_expired_uploads_deleted: r2Deleted,
+      weekly_retrieval_eval: weeklyEval,
       anomalies: briefing.anomalies,
       dlq_retried: dlqRetried,
       dlq_recovered: dlqRecovered,
@@ -568,6 +725,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     },
     qa_probes_purged: qaPurge.total_purged,
     r2_expired_uploads_deleted: r2Deleted,
+    weekly_retrieval_eval: weeklyEval,
     proactive_briefing: {
       mode: briefing.mode,
       anomalies: briefing.anomalies,
@@ -603,7 +761,7 @@ export default {
       ctx.waitUntil(dispatchBiolabSync(env, event.cron, false));
       return;
     }
-    ctx.waitUntil(runMaintenanceCycle(env, `cron:${event.cron}`));
+    ctx.waitUntil(runMaintenanceCycle(env, `cron:${event.cron}`, false));
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -616,10 +774,30 @@ export default {
           worker: "tricore-nexus-cron",
           version: "1.6.1",
           schedules: ["0 20 */3 * *", "45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"],
+          weekly_retrieval_eval_enabled: true,
+          weekly_retrieval_eval_cost_usd: 0,
           biolab_dispatch_ready: Boolean(env.GITHUB_DISPATCH_TOKEN),
         }),
         { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
       );
+    }
+
+    if (request.method === "GET" && url.pathname === "/retrieval-eval") {
+      if (!(await isAuthorizedRequest(request, env, ""))) {
+        return new Response(JSON.stringify({ ok: false, error: "UNAUTHORIZED" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
+      const cachedEval = await env.NEXUS_KV.get(WEEKLY_EVAL_KV_KEY);
+      if (cachedEval) {
+        return new Response(cachedEval, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
+      const freshEval = await maybeRunWeeklyRetrievalEval(env, "on_demand_get", true);
+      return Response.json({ ok: true, version: "1.6.1", ...freshEval });
     }
 
     if (request.method === "GET" && url.pathname === "/briefing") {
@@ -663,8 +841,13 @@ export default {
           headers: { "Content-Type": "application/json; charset=utf-8" },
         });
       }
+      let forceEval = false;
+      try {
+        const parsed = rawBody ? JSON.parse(rawBody) : {};
+        forceEval = Boolean(parsed?.force_eval);
+      } catch {}
 
-      const result = await runMaintenanceCycle(env, "manual_probe");
+      const result = await runMaintenanceCycle(env, forceEval ? "manual_forced_eval" : "manual_probe", forceEval);
       return new Response(JSON.stringify({ ok: true, version: "1.6.1", result }), {
         status: 200,
         headers: { "Content-Type": "application/json; charset=utf-8" },
