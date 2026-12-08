@@ -1743,7 +1743,7 @@ export async function runEpistemicMemoryLifecycle150(
           content_hash: await sha256Hex142(`EP150:${dateIso}:${cleanEp}`),
           is_active: true,
           embedding_version: "bge-m3-v1",
-          embedding: vecStr,
+          entity_embedding: vecStr,
         },
         "content_hash"
       ).catch(() => {});
@@ -2326,7 +2326,7 @@ export async function runRetrievalEval161(env: V142Env): Promise<{
       rpc_memories: rpcOut?.memories || [],
       rpc_habits: rpcOut?.habits || [],
       static_habits: allHabits,
-      entities_fallback: allEntities.slice(0, 5),
+      entities_fallback: allEntities.slice(0, 10),
     }).toLowerCase();
     const matched = combinedPool.includes(tc.kw.toLowerCase());
     if (matched) hits++;

@@ -325,7 +325,7 @@ Tulis tepat 3 poin verifikasi/koreksi/trade-off tajam bernomor (1..3) dalam Baha
 3) Ambang batas keputusan konkret (decision threshold) kapan rekomendasi Ketua wajib dibatalkan atau diubah.`;
 
       const leadDraftSummaryForCritic = `HEADLINE KETUA (${leadOut.usedModelId}): ${rawHeadline}\nPOIN UTAMA: ${rawBullets.join(" | ")}\nANALISIS KETUA:\n${baseDeepMd.slice(0, 1800)}`;
-      const criticUser = `KONTEKS TERPADU:\n${contextDigest}\n\nINPUT PENGGUNA:\n${shieldedInput}\n\nDRAF KEPUTUSAN SANG KETUA UNTUK DIAUDIT:\n${leadDraftSummaryForCritic}`;
+      const criticUser = `KONTEKS TERPADU:\n${contextDigest.slice(0, 6200)}\n\nINPUT PENGGUNA:\n${shieldedInput}\n\nDRAF KEPUTUSAN SANG KETUA UNTUK DIAUDIT:\n${leadDraftSummaryForCritic}`;
 
       const criticOut = isComplex
         ? await callCognitiveModel(
