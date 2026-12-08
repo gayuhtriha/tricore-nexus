@@ -1,9 +1,14 @@
-import { runChatTurn142, type V142Env, type V142ReqData } from "../lib/synapse-v142-engine";
+import {
+  extractAndPersistMemory143,
+  runChatTurn142,
+  type V142Env,
+  type V142ReqData,
+} from "../lib/synapse-v142-engine";
 
 export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (context) => {
   const { request, env } = context;
   if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
-    return Response.json({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.4.2", version: "1.4.2" });
+    return Response.json({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.4.3", version: "1.4.3" });
   }
 
   const pair = new WebSocketPair();
@@ -14,13 +19,12 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
   let sessionSurface = "nexus_synapse";
   let sessionModel = "auto";
   const history: Array<{ role: string; content: string }> = [];
-
   const send = (obj: unknown) => { try { server.send(JSON.stringify(obj)); } catch {} };
 
   send({
     type: "SESSION_READY",
     session_id: "ws_" + Date.now(),
-    protocol: "wss-nexus-synapse-v1.4.2",
+    protocol: "wss-nexus-synapse-v1.4.3",
     direct_mode: true,
     readiness_index: 87,
     biolab_metric_date: null,
@@ -58,6 +62,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
         send({ type: "ERROR", turn_id: turnId, code: "EMPTY_QUESTION", message: "Pertanyaan kosong." });
         return;
       }
+      const srcMod = msg.source === "voice" ? "voice" : "text";
+      const surf = String(msg.surface || (msg.segment ? "gayuh_health" : sessionSurface));
 
       (async () => {
         try {
@@ -65,8 +71,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
           const out = await runChatTurn142(env, {
             prompt: q,
             preferredModel: msg.preferred_model || msg.model_id || sessionModel,
-            surface: msg.surface || (msg.segment ? "gayuh_health" : sessionSurface),
-            source: msg.source === "voice" ? "voice" : "text",
+            surface: surf,
+            source: srcMod,
             extraContext: msg.extra_context || null,
             history: Array.isArray(msg.history) && msg.history.length > 0 ? msg.history : history,
           });
@@ -90,6 +96,13 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             completion_tokens: out.completion_tokens,
             latency_ms: out.latency_ms,
           });
+
+          // CRITICAL: Keep Worker isolate alive via context.waitUntil even after Android closes WS on TURN_DONE!
+          if (surf !== "incognito_zero_pii") {
+            const memPromise = extractAndPersistMemory143(env, q, out.answer, "ws_" + Date.now(), srcMod).catch(() => {});
+            if (typeof context.waitUntil === "function") context.waitUntil(memPromise);
+            else await memPromise;
+          }
         } catch (e: any) {
           send({ type: "ERROR", turn_id: turnId, code: "WS_ERR", message: e?.message || "Gangguan koneksi AI." });
         }

@@ -117,77 +117,45 @@ export async function decryptSecret142(masterHex: string, payload: string): Prom
   return dec.decode(pt);
 }
 
-/**
- * UNIVERSAL BODY & PROMPT READER:
- * Safely reads body from context.data.rawBody OR request.clone().text(),
- * and extracts prompt from ANY field name sent by any APK / Web / Action client!
- */
 export async function readBodyAndPromptUniversal142(
   request: Request,
   data?: Record<string, unknown>
 ): Promise<{ body: Record<string, any>; prompt: string; rawStr: string }> {
   let rawStr = typeof data?.rawBody === "string" && data.rawBody.length > 0 ? data.rawBody : "";
   if (!rawStr) {
-    try {
-      rawStr = await request.clone().text();
-    } catch {
-      try {
-        rawStr = await request.text();
-      } catch {
-        rawStr = "";
-      }
-    }
+    try { rawStr = await request.clone().text(); }
+    catch { try { rawStr = await request.text(); } catch { rawStr = ""; } }
   }
-
   let body: Record<string, any> = {};
   if (rawStr) {
     try {
       const parsed = JSON.parse(rawStr);
       if (parsed && typeof parsed === "object") body = parsed;
     } catch {
-      // If raw text itself was sent as plain string
       if (!rawStr.trim().startsWith("{")) {
         return { body: { prompt: rawStr.trim() }, prompt: rawStr.trim(), rawStr };
       }
     }
   }
-
-  // Also inspect URL query params as ultimate fallback
   let queryQ = "";
   try {
     const u = new URL(request.url);
     queryQ = u.searchParams.get("q") || u.searchParams.get("question") || u.searchParams.get("prompt") || "";
   } catch {}
-
   let lastMsgContent = "";
   if (Array.isArray(body.messages) && body.messages.length > 0) {
     const last = body.messages[body.messages.length - 1];
     if (typeof last?.content === "string") lastMsgContent = last.content;
   }
-
   const prompt = String(
-    body.question ||
-      body.prompt ||
-      body.raw_question ||
-      body.text ||
-      body.message ||
-      body.query ||
-      body.input ||
-      body.user_prompt ||
-      body.content ||
-      body.args?.question ||
-      body.args?.prompt ||
-      body.payload?.question ||
-      body.payload?.prompt ||
-      lastMsgContent ||
-      queryQ ||
-      ""
+    body.question || body.prompt || body.raw_question || body.text || body.message ||
+    body.query || body.input || body.user_prompt || body.content ||
+    body.args?.question || body.args?.prompt || body.payload?.question || body.payload?.prompt ||
+    lastMsgContent || queryQ || ""
   ).trim();
-
   return { body, prompt, rawStr };
 }
 
-/* Supabase helpers */
 function sbHeaders(env: V142Env, extra?: Record<string, string>): Record<string, string> {
   return {
     apikey: env.SUPABASE_SERVICE_KEY,
@@ -238,7 +206,17 @@ export async function sbRpc142<T = any>(env: V142Env, fn: string, args: unknown)
   return (t ? JSON.parse(t) : null) as T;
 }
 
-/* Personas: Exploratory Nexus Synapse vs Focused Gayuh Health */
+export async function embed1024Str143(env: V142Env, text: string): Promise<string | null> {
+  try {
+    const embRes: any = await env.AI.run("@cf/baai/bge-m3", { text: [text.slice(0, 2000)] });
+    const vec = embRes?.data?.[0];
+    if (Array.isArray(vec) && vec.length === 1024) {
+      return `[${vec.map((v: number) => Number(v).toFixed(6)).join(",")}]`;
+    }
+  } catch {}
+  return null;
+}
+
 export const NEXUS_EXPLORATORY_PROMPT_142 = `# NEXUS SYNAPSE — MITRA BERPIKIR & ASISTEN AI HARIAN EKSPLORATIF
 - Kamu adalah Nexus Synapse, mitra berpikir utama, arsitek sistem & perangkat lunak, periset lintas-disiplin, penulis kreatif, dan asisten harian serbabisa untuk Gayuh (pengganti harian penuh aplikasi Gemini, ChatGPT, dan Claude).
 - Saat ditanya siapa kamu, jawab hangat dan natural dalam 1–2 kalimat sebagai asisten AI harian utama Gayuh yang siap diajak eksplorasi ide, koding, riset, strategi, maupun urusan harian.
@@ -286,7 +264,6 @@ export function userAskedCode142(prompt: string): boolean {
   return /\b(?:json|typescript|javascript|kotlin|sql|pgvector|html|css|curl|yaml|dockerfile|python)\b|\b(?:buatkan|tulis(?:kan)?|contoh)\s+(?:kode|code|script)\b/i.test(noNeg);
 }
 
-/* 5-Minute Edge In-Memory Roster Cache */
 let rosterCache142: { exp: number; list: RuntimeCandidate[] } | null = null;
 export function clearRosterCache142(): void { rosterCache142 = null; }
 
@@ -352,7 +329,7 @@ export function isPrivateQuery142(prompt: string): boolean {
     !/\b(hari\s*ini|semalam|tadi|kemarin|minggu\s*ini|hasil\s+lab|jadwal|jam\s*kerja)\b/i.test(q);
   if (isEncyclopedic) return false;
 
-  if (/\b(hrv|rhr|readiness|body\s*battery|acwr|trimp|mcu|gaji|cicilan|saldo|jadwal|jam\s*kerja|simpan|catat|ingat)\b/i.test(q)) {
+  if (/\b(hrv|rhr|readiness|body\s*battery|acwr|trimp|mcu|gaji|cicilan|saldo|jadwal|jam\s*kerja|simpan|catat|ingat|senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b/i.test(q)) {
     return true;
   }
   return false;
@@ -369,7 +346,7 @@ export function routeModel142(prompt: string, preferredModel?: string | null, so
   const isAuto = !pref || pref === "auto" || pref === "otomatis" || pref === "smart";
   const isPrivate = isPrivateQuery142(prompt);
   const isPublicTech = /\b(hitung|rumus|regresi|statistik|big-o|sql|pgvector|typescript|javascript|kotlin|python|rust|golang|algoritma|dockerfile)\b/i.test(prompt);
-  const isQuant = isPublicTech || /\b(hrv|rhr|trimp|acwr|ctl|atl|tsb|sri|mcu|kolesterol|asam\s*urat|hba1c|rupiah|qris|gaji|pengeluaran|pace|bpm|tabel)\b/i.test(prompt);
+  const isQuant = isPublicTech || /\b(hrv|rhr|trimp|acwr|ctl|atl|tsb|sri|mcu|kolesterol|asam\s*urat|hba1c|rupiah|qris|gaji|pengeluaran|pace|bpm|tabel|grafik|chart)\b/i.test(prompt);
   const isMicro = /\b(bandingkan|komparasi|mana\s+lebih\s+baik|pilih\s+mana|vs|versus|trade-?off)\b/i.test(prompt);
   const isHeavy = /\b(audit\s*menyeluruh|analisis\s*mendalam|bedah\s*arsitektur|blueprint|evaluasi\s*mcu\s*lengkap)\b/i.test(prompt) && prompt.length >= 45;
 
@@ -410,13 +387,15 @@ function distillBio142(stateRaw: string | null, fullRaw: string | null): string 
     const days = Array.isArray(p?.days) ? [...p.days].sort((a: any, b: any) => String(a?.date || "").localeCompare(String(b?.date || ""))) : [];
     const lat = days.length > 0 ? days[days.length - 1] : null;
     const dt = p?.snapshotAsOf || lat?.date || st?.metric_date || "terbaru";
-    const rdy = lat?.readiness ?? lat?.trainingReadiness ?? st?.readiness_index;
+    const bioRdy = st?.readiness_index ?? lat?.biolabReadiness ?? lat?.readiness;
+    const garminRdy = lat?.trainingReadiness ?? lat?.readiness;
     const hrv = lat?.hrvLastNightAvg ?? lat?.hrv_ms ?? st?.hrv_overnight_ms;
     const rhr = lat?.restingHeartRate ?? lat?.rhr_bpm ?? st?.rhr_bpm;
     const slpSec = Number(lat?.sleepSeconds || 0);
     const slpH = slpSec >= 1800 ? Math.round((slpSec / 3600) * 10) / 10 : Number(lat?.sleepHours || 0);
     const parts = [`Snapshot ${dt}`];
-    if (rdy != null) parts.push(`Kesiapan ${rdy}/100`);
+    if (bioRdy != null) parts.push(`Kesiapan BioLab ${bioRdy}/100`);
+    if (garminRdy != null && garminRdy !== bioRdy) parts.push(`Garmin Training Readiness ${garminRdy}/100`);
     if (hrv != null) parts.push(`HRV ${hrv} ms`);
     if (rhr != null) parts.push(`RHR ${rhr} bpm`);
     if (slpH >= 1.5) parts.push(`Tidur ${slpH} jam (Skor ${lat?.sleepScore ?? "-"})`);
@@ -436,7 +415,9 @@ export async function loadContext142(env: V142Env, prompt: string, isPrivate: bo
     return { candidates: await getActiveCandidates142(env), memoryText: "", bioText: "" };
   }
 
-  const [candidates, habits, notes, kvState, kvFull] = await Promise.all([
+  const doVectorRpc = prompt.trim().length >= 12 && !/^(siapa\s+kamu|halo|hai|tes|ping)\b/i.test(prompt.trim());
+
+  const [candidates, habits, notes, kvState, kvFull, unifiedRpc] = await Promise.all([
     getActiveCandidates142(env),
     sbSelect142<{ domain_scope: string; rule_statement: string }>(
       env,
@@ -450,6 +431,16 @@ export async function loadContext142(env: V142Env, prompt: string, isPrivate: bo
     ).catch(() => []),
     needBio ? env.NEXUS_KV.get("BIOLAB_STATE") : Promise.resolve(null),
     needBio ? env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT") : Promise.resolve(null),
+    (async () => {
+      if (!doVectorRpc) return null;
+      const vecStr = await embed1024Str143(env, prompt);
+      if (!vecStr) return null;
+      return sbRpc142<any>(env, "fetch_unified_context", {
+        q_embedding: vecStr,
+        target_domain: "GLOBAL",
+        match_limit: 5,
+      }).catch(() => null);
+    })(),
   ]);
 
   let fullStr = kvFull;
@@ -462,14 +453,14 @@ export async function loadContext142(env: V142Env, prompt: string, isPrivate: bo
 
   const hLines: string[] = [];
   const seen = new Set<string>();
-  for (const h of habits) {
+  for (const h of [...habits, ...(unifiedRpc?.habits || [])]) {
     const s = (h.rule_statement || "").replace(/^\[topik:[a-z0-9_.\-]+\]\s*/i, "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
     if (!s || /deep_layers|logger|6\+1 blok/i.test(s) || seen.has(s.toLowerCase())) continue;
     seen.add(s.toLowerCase());
     hLines.push(`- [${h.domain_scope || "GLOBAL"}] ${s}`);
   }
   const nLines: string[] = [];
-  for (const n of notes) {
+  for (const n of [...(unifiedRpc?.memories || []), ...notes]) {
     const s = (n.distilled_summary || "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
     if (!s || /BioLab WSS/i.test(n.title || "") || seen.has(s.toLowerCase())) continue;
     seen.add(s.toLowerCase());
@@ -477,8 +468,8 @@ export async function loadContext142(env: V142Env, prompt: string, isPrivate: bo
   }
 
   const memoryText = [
-    hLines.length ? `Fakta, Jadwal & Preferensi Gayuh:\n${hLines.slice(0, 22).join("\n")}` : "",
-    nLines.length ? `Catatan Memori Vektor:\n${nLines.slice(0, 10).join("\n")}` : "",
+    hLines.length ? `Fakta, Jadwal & Preferensi Permanen Gayuh:\n${hLines.slice(0, 25).join("\n")}` : "",
+    nLines.length ? `Catatan Memori Vektor (pgvector 1024-d):\n${nLines.slice(0, 12).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 
   return {
@@ -525,7 +516,7 @@ async function callOneModel142(
       const isSol = cand.model_id.includes("6.2");
       const payload: Record<string, unknown> = {
         model: cand.model_id,
-        prompt_cache_key: "nexus-synapse-v142",
+        prompt_cache_key: "nexus-synapse-v143",
         reasoning_effort: isSol ? "low" : "none",
         max_completion_tokens: maxTokens,
         messages: [
@@ -588,6 +579,150 @@ async function callOneModel142(
     return null;
   }
   return null;
+}
+
+/**
+ * NON-BLOCKING BACKGROUND VECTOR MEMORY AUTO-EXTRACTOR (v1.4.3):
+ * Runs inside context.waitUntil(...) after response is delivered so user latency stays 0ms added!
+ * Automatically extracts schedules, habits, partial updates, targets, & preferences into
+ * user_habits + vault_items (1024-d @cf/baai/bge-m3 pgvector)!
+ */
+export async function extractAndPersistMemory143(
+  env: V142Env,
+  userMessage: string,
+  assistantReply: string,
+  traceId: string,
+  sourceType: "voice" | "text" = "text"
+): Promise<void> {
+  const u = (userMessage || "").trim();
+  if (u.length < 9 || u.split(/\s+/).length < 2) return;
+
+  const isDeleteCmd =
+    /\b(lupakan\s+(?:catatan|jadwal|fakta|ingatan|yang\s+tadi|barusan)|hapus\s+(?:catatan|jadwal|memori|ingatan|fakta)|batalkan\s+catatan)\b/i.test(u);
+  const explicitCommit =
+    /\b(simpan|catat|ingat|ralat|koreksi|sebenarnya|mulai\s+sekarang|ubah\s+jadwal|ganti\s+jadwal|ganti\s+jadi)\b/i.test(u);
+
+  const isPureDeleteLast =
+    /\b(lupakan\s+(?:catatan\s+|ingatan\s+)?(?:yang\s+)?(?:tadi|barusan|terakhir)|hapus\s+(?:catatan|ingatan)\s+(?:tadi|barusan|terakhir))\b/i.test(u) &&
+    u.split(/\s+/).length <= 8;
+
+  if (isPureDeleteLast) {
+    const recent = await sbSelect142<{ id: string; rule_statement: string }>(
+      env,
+      "user_habits",
+      "select=id,rule_statement&active=eq.true&order=updated_at.desc&limit=6"
+    ).catch(() => []);
+    const target = recent.find((h) => !String(h.rule_statement || "").includes("[PINNED]"));
+    if (target) {
+      await sbUpdate142(env, "user_habits", `id=eq.${target.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
+    }
+    return;
+  }
+
+  const isPureQuestion =
+    /^(apa|apakah|adakah|bagaimana|gimana|kenapa|mengapa|berapa|jam\s+berapa|kapan|siapa|dimana|tolong\s+jelaskan|berikan|rangkum)\b/i.test(u) &&
+    !explicitCommit &&
+    !isDeleteCmd;
+  if (isPureQuestion) return;
+
+  const hasLearningSignal =
+    explicitCommit ||
+    isDeleteCmd ||
+    /\b(jadwal|jam\s*kerja|kerjaku|rutin|setiap|senin|selasa|rabu|kamis|jumat|sabtu|minggu|biasanya|alergi|target|prefer|suka|tidak\s+suka|libur|tidur\s+jam)\b/i.test(u);
+  if (!hasLearningSignal) return;
+
+  const [candidates, existingHabits] = await Promise.all([
+    getActiveCandidates142(env),
+    sbSelect142<{ id: string; domain_scope: string; rule_statement: string }>(
+      env,
+      "user_habits",
+      "select=id,domain_scope,rule_statement&active=eq.true&order=updated_at.desc&limit=25"
+    ).catch(() => []),
+  ]);
+
+  const extractorCand =
+    candidates.find((c) => c.model_id === "gpt-6-luna") ||
+    candidates.find((c) => c.model_id === "claude-haiku-5-5") ||
+    candidates[0];
+  if (!extractorCand) return;
+
+  const compactExisting = existingHabits.slice(0, 15).map((h) => ({
+    id: h.id,
+    scope: h.domain_scope,
+    pinned: String(h.rule_statement || "").includes("[PINNED]"),
+    fact: h.rule_statement,
+  }));
+
+  const sys = [
+    "Kamu adalah Mesin Ekstraksi & Merge Memori Vektor Nexus Synapse v1.4.3.",
+    "1. Ekstrak HANYA fakta deklaratif, jadwal kerja/rutin, preferensi, alergi, target, atau koreksi parsial yang dinyatakan langsung oleh pengguna.",
+    "2. Bila pengguna mengubah sebagian jadwal lama, gunakan op \"PARTIAL_UPDATE\" dengan \"target_id\" fakta lama dan gabungkan hari yang tetap + hari baru.",
+    "3. Fakta dengan pinned=true dilarang dihapus. Dilarang menyertakan merek/tipe smartphone.",
+    "Balas HANYA JSON murni: {\"operations\":[{\"op\":\"ADD\",\"topic_key\":\"jadwal_kerja\",\"domain_scope\":\"GLOBAL\",\"title\":\"Jadwal Kerja Rutin\",\"fact_text\":\"...\",\"target_id\":null,\"confidence\":0.97}]} atau {\"operations\":[{\"op\":\"NOOP\"}]}",
+  ].join("\n");
+
+  const usr = `EXISTING_HABITS:\n${JSON.stringify(compactExisting)}\n\nPESAN PENGGUNA:\n${u}\n\nBALASAN ASISTEN:\n${(assistantReply || "").slice(0, 220)}`;
+  const rawRes = await callOneModel142(extractorCand, sys, usr, 360);
+  if (!rawRes?.text) return;
+
+  const m = rawRes.text.match(/\{[\s\S]*\}/);
+  if (!m) return;
+  let parsed: any = null;
+  try { parsed = JSON.parse(m[0]); } catch { return; }
+  const ops = Array.isArray(parsed?.operations) ? parsed.operations : [];
+
+  for (let i = 0; i < ops.length; i++) {
+    const item = ops[i];
+    const op = String(item?.op || "NOOP");
+    if (op !== "ADD" && op !== "PARTIAL_UPDATE") continue;
+    const factText = String(item?.fact_text || "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
+    if (factText.length < 8) continue;
+
+    const topicKey = String(item?.topic_key || "personal_context").toLowerCase().replace(/[^a-z0-9_.\-]/g, "_").slice(0, 48) || "personal_context";
+    const tag = `[topik:${topicKey}]`;
+    const scope = String(item?.domain_scope || "GLOBAL").toUpperCase();
+    const title = String(item?.title || `Konteks: ${topicKey}`).trim().slice(0, 140);
+
+    for (const oldH of existingHabits) {
+      if (String(oldH.rule_statement || "").includes("[PINNED]")) continue;
+      const matchId = op === "PARTIAL_UPDATE" && item?.target_id && String(oldH.id) === String(item.target_id);
+      const matchTag = String(oldH.rule_statement || "").toLowerCase().includes(tag);
+      if (matchId || matchTag) {
+        await sbUpdate142(env, "user_habits", `id=eq.${oldH.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
+      }
+    }
+
+    const finalStmt = factText.startsWith("[topik:") ? factText : `${tag} ${factText}`;
+    await sbInsert142(env, "user_habits", {
+      domain_scope: scope,
+      rule_statement: finalStmt,
+      confidence: 0.96,
+      active: true,
+      updated_at: new Date().toISOString(),
+    }).catch(() => {});
+
+    const vecStr = await embed1024Str143(env, `${title}. ${factText}`);
+    if (vecStr) {
+      await sbInsert142(
+        env,
+        "vault_items",
+        {
+          trace_id: `${traceId}_m${i}`,
+          source_type: sourceType,
+          category: "PERSONAL_NOTE",
+          title,
+          distilled_summary: factText,
+          structured_data: { topic_key: topicKey, learned_from_chat: true },
+          deliverable_manifest: [],
+          content_hash: await sha256Hex142(`LEARN143:${topicKey}:${factText}`),
+          is_active: true,
+          embedding_version: "bge-m3-v1",
+          embedding: vecStr,
+        },
+        "content_hash"
+      ).catch(() => {});
+    }
+  }
 }
 
 export async function runChatTurn142(
@@ -696,7 +831,7 @@ export async function runChatTurn142(
 
   return {
     ok: true,
-    version: "1.4.2",
+    version: "1.4.3",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
