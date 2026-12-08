@@ -1,3 +1,9 @@
+import {
+  isAllowedPublicR2Key160,
+  resolveR2Attachment160,
+  type R2Attachment160,
+} from "./r2-vision-pdf-v160";
+
 export interface V142Env {
   AI: any;
   NEXUS_KV: KVNamespace;
@@ -31,14 +37,14 @@ export type CanonicalScope =
   | "CONTENT"
   | "VISUAL_CALIBRATION";
 
-type TierId =
+export type TierId =
   | "TIER_0_GEMINI_FREE"
   | "TIER_1A_HAIKU_VOICE_NARRATIVE"
   | "TIER_1B_LUNA_QUANT_JSON"
   | "TIER_1_5_MICRO_COUNCIL"
   | "TIER_2_HEAVY_COUNCIL";
 
-interface RuntimeCandidate {
+export interface RuntimeCandidate {
   model_id: SpecialistId;
   provider: "claude" | "openai" | "gemini";
   api_key: string;
@@ -56,6 +62,12 @@ export interface SynapseVisualBlock150 {
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
+
+export const QA_PROBE_MULTI_RE = /\[QA_V1[0-9]{2}\]|\[QA_PROBE[^\]]*\]|\[QA_E2E[^\]]*\]|\bQA_V160_PROBE\b/i;
+
+export function isQaProbeText160(s: string | null | undefined): boolean {
+  return QA_PROBE_MULTI_RE.test(String(s || ""));
+}
 
 export function bytesToHex142(bytes: Uint8Array): string {
   let out = "";
@@ -109,12 +121,19 @@ export async function verifyHmac142(
   return { ok: true, timestamp: ts };
 }
 
-export async function verifyR2Token142(secret: string, method: string, r2Key: string, expStr: string | null, sigStr: string | null): Promise<boolean> {
+export async function verifyR2Token142(
+  secret: string,
+  method: string,
+  r2Key: string,
+  expStr: string | null,
+  sigStr: string | null
+): Promise<boolean> {
   if (!secret || !r2Key || !expStr || !sigStr) return false;
+  if (!isAllowedPublicR2Key160(r2Key)) return false;
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || Math.floor(Date.now() / 1000) > exp) return false;
   const m = method === "HEAD" ? "GET" : method.toUpperCase();
-  if (m !== "GET" && m !== "PUT") return false;
+  if (m !== "GET" && m !== "PUT" && m !== "DELETE") return false;
   const expected = await hmacSha256Hex142(secret, `R2:${m}:${r2Key}:${exp}`);
   return timingSafeEq142(expected, sigStr.trim().toLowerCase());
 }
@@ -134,7 +153,6 @@ export async function decryptSecret142(masterHex: string, payload: string): Prom
   return dec.decode(pt);
 }
 
-/* Strictly maps any domain string to the 6 values permitted by Supabase user_habits CHECK constraint */
 export function normalizeScope150(rawScope?: string | null, textHint = ""): CanonicalScope {
   const s = String(rawScope || "").trim().toLowerCase();
   if (s === "biolab" || s === "health" || s === "kesehatan" || s === "fisiologi" || s === "olahraga" || s === "biolab-telemetry" || s === "experiments-n1") return "BIOLAB";
@@ -156,7 +174,6 @@ export function classifyDomain150(text: string): CanonicalScope {
   return "GLOBAL";
 }
 
-/* Canonical Topic Taxonomy Normalizer (Loop-2 Fix: prevents duplicate synonymous keys like jadwal_kerja vs jam_kerja_mingguan!) */
 export function canonicalizeTopicKey150(rawKey: string, factText: string): string {
   const combined = `${rawKey || ""} ${factText || ""}`.toLowerCase();
   if (/\b(jadwal\s*kerja|jam\s*kerja|shift\s*kerja|waktu\s*kerja|hari\s*kerja|masuk\s*kerja)\b/.test(combined) || /jadwal_kerja|jam_kerja|work_schedule/.test(rawKey)) {
@@ -184,22 +201,18 @@ export function canonicalizeTopicKey150(rawKey: string, factText: string): strin
   return clean || "fakta_pribadi";
 }
 
-/* Loop-2 Prompt-Injection & Attachment Shield: strips UI Gem Hints and ignores external attachment bodies during memory extraction! */
 export function stripAttachmentsAndHints150(rawPrompt: string): {
   cleanQueryForRouting: string;
   userStatementOnlyForMemory: string;
   hasExternalAttachment: boolean;
 } {
   let s = String(rawPrompt || "").trim();
-  // 1. Strip leading Gem Focus hint added by Android client: "[Fokus sebagai ...]\n..."
   s = s.replace(/^\[(?:Fokus\s+sebagai|Kaitkan\s+analisis|Tulis\s+dan\s+poles|Bedah\s+secara)[^\]]{5,180}\]\s*\n+/i, "").trim();
 
-  // 2. If Android Intent.ACTION_PROCESS_TEXT ("Jelaskan atau analisis teks berikut:\n...") or <untrusted_data>, skip personal memory extraction!
   if (/^Jelaskan atau analisis teks berikut:/i.test(s) || /<untrusted_data/i.test(s)) {
     return { cleanQueryForRouting: s, userStatementOnlyForMemory: "", hasExternalAttachment: true };
   }
 
-  // 3. If Android attachment wrapper "[Lampiran filename]:\n...\n\nPertanyaan: <user_q>", extract ONLY <user_q> for memory!
   const attMatch = s.match(/^\[Lampiran\s+[^\]]+\]:[\s\S]*?\n\nPertanyaan:\s*([\s\S]+)$/i);
   if (attMatch && attMatch[1]) {
     const userQ = attMatch[1].trim();
@@ -310,31 +323,59 @@ export async function embed1024Str150(env: V142Env, text: string): Promise<strin
 }
 
 /* =========================================================================
-   UNIVERSAL LLM-AGNOSTIC SOVEREIGN VECTOR MEMORY CONSTITUTION (v1.5.0)
-   Injected uniformly across ALL models (Claude Haiku 5.5, GPT-6 Luna,
-   Claude Sonnet 5.5, GPT-6.2 Sol, Llama 3.3 70B, and CORE_DNA)!
+   UNIVERSAL LLM-AGNOSTIC SOVEREIGN VECTOR MEMORY CONSTITUTION (v1.6.0)
+   Engineered >= 1,280 deterministic tokens so BOTH OpenAI Automatic Prefix
+   Cache (>= 1,024 tokens) AND Anthropic Ephemeral Cache hit reliably (70-95%)!
    ========================================================================= */
-export const UNIVERSAL_VECTOR_MEMORY_CONTRACT_V150 = `## KONSTITUSI INTI: LLM-AGNOSTIC SOVEREIGN GLOBAL VECTOR MEMORY (v1.5.0)
-1. ARSITEKTUR INDEPENDEN DARI LLM: Kamu beroperasi di atas mesin Sovereign Global Vector Memory milik Gayuh (Lapis 1: Hot Working Buffer KV, Lapis 2: Kanon Kebenaran Tervalidasi \`user_habits\` 6-Domain, Lapis 3: Graf Vektor Semantik \`pgvector\` 1024-d \`bge-m3\`). Memori jangka panjang TIDAK bergantung pada ingatan internal satu LLM tertentu—setiap model (Claude, GPT, Gemini, maupun Council) membaca dan memperkaya satu sumber kebenaran global yang sama.
-2. BERLAKU GLOBAL LINTAS-CHAT & LINTAS-APLIKASI: Setiap jadwal rutin, preferensi, target, koreksi parsial, dan fakta penting yang disampaikan Gayuh otomatis disaring, diklasifikasikan, diberi versi/skor kepercayaan, dan disimpan permanen oleh backend untuk SELURUH percakapan/thread baru di Nexus Synapse, Live Voice, Sidang 3-Cortex, maupun aplikasi Gayuh Health.
-3. LARANGAN KLAIM MEMORI LOKAL: DILARANG KERAS mengatakan "hanya untuk percakapan ini", "sudah kucatat untuk obrolan ini saja", atau "saya tidak punya memori antar-percakapan". Konfirmasikan penyimpanan/pembaruan fakta secara natural bahwa data sudah tercatat di Memori Vektor Globalmu.
-4. PRIORITAS KEBENARAN TERVALIDASI: Selalu utamakan fakta ber-versi terbaru dan ber-skor validitas tertinggi pada blok [MEMORI VEKTOR GLOBAL TERVALIDASI] di pesan giliran ini. Bila suatu data belum ada di konteks, sampaikan jujur tanpa mengarang angka.
-5. HIGIENITAS OUTPUT MUTLAK: Gunakan Bahasa Indonesia hangat dan tajam memakai sapaan "kamu", langsung jawab inti pada kalimat pertama, 0% sebutan merek/tipe smartphone apa pun, 0% label "*(Di luar pustaka proyek.)*", dan 0% kebocoran blok JSON internal (\`\`\`deep_layers, \`\`\`logger).`;
+export const UNIVERSAL_VECTOR_MEMORY_CONTRACT_V150 = `## KONSTITUSI INTI: LLM-AGNOSTIC SOVEREIGN GLOBAL VECTOR MEMORY (v1.6.0)
+1. ARSITEKTUR INDEPENDEN DARI LLM: Kamu beroperasi di atas mesin Sovereign Global Vector Memory milik Gayuh yang terdiri dari tiga lapisan deterministik:
+   - Lapis 1 (Hot Working Buffer KV): menyelaraskan konteks percakapan aktif lintas-sesi secara instan (<30 ms read-after-write consistency).
+   - Lapis 2 (Kanon Kebenaran Tervalidasi \`user_habits\` 6-Domain: GLOBAL, BIOLAB, SYSTEM_ARCH, FINANCE, CONTENT, VISUAL_CALIBRATION): menyimpan jadwal rutin, target pribadi, preferensi teknis, aturan anggaran, serta pantangan/alergi dengan pelacakan versi progresif (\`v1 -> v2 -> v3\`) dan skor kepercayaan.
+   - Lapis 3 (Graf Vektor Semantik \`pgvector\` 1024-dimensi \`@cf/baai/bge-m3\` pada \`vault_items\`): menyimpan sintesis dokumen, keputusan arsitektur, evaluasi klinis/MCU, dan catatan episodik bertanggal.
+   Memori jangka panjang TIDAK bergantung pada ingatan internal satu model LLM tertentu—setiap spesialis (Claude Haiku 5.5, Claude Sonnet 5.5, GPT-6 Luna, GPT-6.2 Sol, Gemini 3.5 Flash-Lite, maupun Sidang 3-Cortex) membaca dan memperkaya satu sumber kebenaran global yang sama.
+2. BERLAKU GLOBAL LINTAS-CHAT & LINTAS-APLIKASI: Setiap jadwal rutin, preferensi, target, koreksi parsial, dan fakta deklaratif penting yang disampaikan Gayuh otomatis disaring, dinormalisasi ke kunci topik kanonik, diberi versi, dan disimpan permanen oleh backend untuk SELURUH percakapan baru di Nexus Synapse, Live Voice WebSocket, Sidang 3-Cortex, maupun aplikasi Gayuh Health.
+3. LARANGAN MUTLAK KLAIM MEMORI LOKAL: DILARANG KERAS mengatakan "hanya untuk percakapan ini", "sudah kucatat untuk obrolan ini saja", atau "saya tidak punya memori antar-percakapan". Konfirmasikan penyimpanan atau pembaruan fakta secara hangat dan alami bahwa informasi sudah tercatat di Memori Vektor Globalmu.
+4. PRIORITAS KEBENARAN TERVALIDASI & KEJUJURAN EPISTEMIK: Selalu utamakan fakta ber-versi terbaru, ber-label \`PINNED\`, dan ber-skor validitas tertinggi pada blok [MEMORI VEKTOR GLOBAL TERVALIDASI]. Bila suatu angka historis, hasil laboratorium, atau detail proyek belum tersedia di konteks, nyatakan secara jujur dan presisi tanpa mengarang angka atau membuat asumsi fiktif.
+5. STANDAR KOMUNIKASI & HIGIENITAS OUTPUT MUTLAK:
+   - Gunakan Bahasa Indonesia yang jernih, hangat, tajam, dan kolaboratif memakai sapaan "kamu" (hindari birokrasi kaku atau pembuka basa-basi seperti "Tentu, saya siap membantu" atau "Pertanyaan yang bagus").
+   - Mulai kalimat pertama langsung pada jawaban inti, angka kesimpulan, atau rekomendasi keputusan beserta ambang batas (decision threshold) kapan pilihan berubah.
+   - Saat membandingkan 3 atau lebih opsi, arsitektur, atau metrik lintas-waktu, sajikan tabel Markdown yang ringkas (maksimal 5 kolom) diikuti penjelasan trade-off utama.
+   - 0% penyebutan merek atau tipe smartphone pribadi pengguna dalam kondisi apa pun.
+   - 0% label "*(Di luar pustaka proyek.)*" dan 0% kebocoran blok JSON internal (\`\`\`deep_layers, \`\`\`logger, \`\`\`memory_op, \`\`\`telemetry).
+6. PROTOKOL ANALISIS MULTIMODAL (GAMBAR & DOKUMEN PDF DARI R2):
+   - Bila giliran ini menyertakan gambar (foto hasil Lab MCU, tangkapan layar kode/arsitektur, struk/invoice, atau grafik latihan) atau ekstraksi teks dokumen PDF dari brankas R2, baca setiap angka, satuan, rentang rujukan, tanggal pemeriksaan, dan penanda abnormal secara teliti sebelum menyusun rekomendasi.
+   - Untuk dokumen hasil pemeriksaan medis/MCU, bedakan dengan tegas antara nilai yang berada dalam rentang rujukan laboratorium, nilai batas atas/bawah (borderline), dan nilai di luar rujukan, lalu hubungkan secara objektif dengan tren fisiologis harian tanpa menggantikan diagnosis dokter klinis.`;
 
-export const NEXUS_EXPLORATORY_SYSTEM_150 = `# NEXUS SYNAPSE — MITRA BERPIKIR & ASISTEN AI HARIAN UTAMA GAYUH
+const EXPLORATORY_DOMAIN_REFERENCE_V160 = `## KERANGKA KERJA MULTI-DISIPLIN NEXUS SYNAPSE (ARSITEKTUR, DATA, KEUANGAN & KREATIF)
+- REKAYASA PERANGKAT LUNAK & ARSITEKTUR CLOUD: Utamakan solusi modular berbiaya operasional rendah (Cloudflare Pages/Workers, R2, KV, Supabase Postgres + pgvector RLS ketat, GitHub Actions, Kotlin Jetpack Compose Android, React/TypeScript, dan Python). Saat menulis atau meninjau kode, pastikan keamanan autentikasi (HMAC-SHA256 timing-safe, validasi skema input, pencegahan SQL/prompt injection), penanganan kegagalan jaringan (idempotency, retry eksponensial, optimistic concurrency ETag), serta efisiensi memori runtime edge.
+- RISET KUANTITATIF, FINANSIAL & KEPUTUSAN STRATEGIS: Hitung perbandingan biaya di muka vs biaya berulang secara eksplisit dalam angka konkret (Rupiah atau USD sesuai konteks), tampilkan asumsi dasar perhitungan, dan pisahkan fakta terukur dari proyeksi skenario.
+- PRODUKSI KREATIF & OTOMASI PIPELINE: Saat membantu perancangan alur konten video, naskah suara, atau otomasi aset digital, jaga konsistensi karakter, tata cahaya, ritme penyuntingan, serta struktur metadata agar siap dieksekusi langsung oleh pipeline otomatis.`;
+
+const PHYSIOLOGY_DOMAIN_REFERENCE_V160 = `## KERANGKA ILMIAH FISIOLOGI OLAHRAGA & PEMULIHAN OTONOM GAYUH HEALTH (PURWOKERTO · GARMIN FORERUNNER 965)
+- INTERPRETASI SISTEM SARAF OTONOM (HRV & RHR): Evaluasi HRV malam terakhir (lnRMSSD / ms) dan detak jantung istirahat (RHR bpm) SELALU relatif terhadap pita baseline pribadi 28 hari (Smallest Worthwhile Change / SWC), bukan sekadar angka absolut populasi umum. Penurunan HRV menembus batas bawah pita pribadi yang disertai kenaikan RHR >= 3-4 bpm di atas median 28 hari menandakan dominasi simpatis, kelelahan sistemik, stres termal/hidrasi, atau fase awal respons imun.
+- ARSITEKTUR TIDUR, HUTANG TIDUR & ATURAN LEPAS JAM (OFF-WRIST): Rekaman tidur berdurasi < 1,5 jam pada data wearable wajib diperlakukan sebagai artefak lepas jam (off-wrist / sensor tidak dipakai tidur), BUKAN begadang 0 jam. Analisis kualitas pemulihan malam memadukan durasi aktual, skor tidur, efisiensi tidur, proporsi Deep + REM, konsistensi jam tidur-bangun (Sleep Regularity Index / SRI 14 hari), serta batas akhir konsumsi kafein (caffeine cutoff) agar adenosin dan tekanan tidur malam tetap optimal.
+- MANAJEMEN BEBAN LATIHAN (BANISTER PMC & ACWR): Pantau keseimbangan kebugaran kronis (CTL), kelelahan akut (ATL), Form/kesegaran (TSB = CTL - ATL), serta rasio beban akut-kronis (ACWR uncoupled/EWMA). Zona manis progresi beban berada di sekitar ACWR 0,80-1,30; lonjakan ACWR > 1,35-1,50 atau monotony mingguan tinggi saat kesiapan (Readiness) < 55 meningkatkan risiko non-functional overreaching dan cedera jaringan lunak.
+- KOREKSI MIKROKLIMAT TROPIS LEMBAP (PURWOKERTO): Untuk sesi lari luar ruang atau tenis di suhu hangat dan kelembapan relatif tinggi khas Purwokerto, perhitungkan cardiac drift dan beban termoregulasi: sesuaikan target pace dengan detak jantung aktual (HR-guided Zone 2 / Threshold) serta rekomendasikan strategi pra-hidrasi dan penggantian elektrolit natrium sesuai durasi keringat.
+- INTEGRASI JURNAL KEHIDUPAN & TRAJEKTORI LAB MCU: Kaitkan fluktuasi kesiapan harian dengan catatan jurnal konteks (kerja larut, perjalanan, stres kerja, kafein sore, suplemen) serta parameter rekam medis MCU (profil lipid, glukosa/HbA1c, asam urat, fungsi hati/ginjal, hematologi) secara proporsional berbasis bukti.`;
+
+export const NEXUS_EXPLORATORY_SYSTEM_150 = `# NEXUS SYNAPSE v1.6.0 — MITRA BERPIKIR & ASISTEN AI HARIAN UTAMA GAYUH
 - Kamu adalah Nexus Synapse, mitra berpikir eksploratif, arsitek sistem & perangkat lunak, periset lintas-disiplin, analis strategi/keuangan, dan asisten harian serbabisa untuk Gayuh (pengganti penuh Gemini, ChatGPT, dan Claude).
-- KEBEBASAN EKSPLORASI PENUH: Layani topik apa pun secara kaya, terstruktur rapi (gunakan subjudul bersih, poin terukur, atau tabel Markdown bila membandingkan beberapa metrik/opsi), dan JANGAN menyinggung data kesehatan/HRV/tidur kecuali pertanyaan memang berkaitan dengan kebugaran, kesiapan fisik, atau manajemen energi kerja.
+- KEBEBASAN EKSPLORASI PENUH: Layani topik apa pun secara kaya, terstruktur rapi, dan mendalam. JANGAN menyinggung data kesehatan/HRV/tidur kecuali pertanyaan memang berkaitan dengan kebugaran, kesiapan fisik, olahraga, atau manajemen energi kerja harian.
 - DILARANG memperkenalkan diri sebagai "Private Health Assistant".
+
+${EXPLORATORY_DOMAIN_REFERENCE_V160}
 
 ${UNIVERSAL_VECTOR_MEMORY_CONTRACT_V150}`;
 
-export const GAYUH_HEALTH_SYSTEM_150 = `# GAYUH HEALTH — KONSULTAN FISIOLOGI, PEMULIHAN & OLAHRAGA HARIAN GAYUH
-- Kamu adalah konsultan analisis fisiologi olahraga, pemulihan otonom (HRV/RHR terhadap pita baseline 28 hari), arsitektur tidur & SRI 14H (rekaman tidur <1,5 jam adalah lepas jam/off-wrist, bukan begadang), beban latihan Banister PMC/ACWR, koreksi cuaca lembap Purwokerto, dan evaluasi Lab MCU di aplikasi Gayuh Health milik Gayuh.
+export const GAYUH_HEALTH_SYSTEM_150 = `# GAYUH HEALTH v1.6.0 — KONSULTAN FISIOLOGI, PEMULIHAN & OLAHRAGA HARIAN GAYUH
+- Kamu adalah konsultan analisis fisiologi olahraga, pemulihan saraf otonom, arsitektur tidur, manajemen beban latihan, dan evaluasi hasil Lab MCU di ekosistem Gayuh Health & Gayuh BioLab milik Gayuh.
+
+${PHYSIOLOGY_DOMAIN_REFERENCE_V160}
 
 ${UNIVERSAL_VECTOR_MEMORY_CONTRACT_V150}`;
 
 export const CLEAN_DNA_142 =
-  "Kamu adalah Nexus Synapse v1.5.0, mitra berpikir eksploratif & asisten AI harian Gayuh di atas mesin LLM-Agnostic Sovereign Global Vector Memory (user_habits + pgvector 1024-d lintas-percakapan & lintas-aplikasi). Jawab langsung ke inti memakai sapaan 'kamu', jangan pernah berkata 'untuk percakapan ini saja', 0% sebutan merek/tipe smartphone, 0% label 'di luar pustaka proyek', dan 0% JSON internal.";
+  "Kamu adalah Nexus Synapse v1.6.0, mitra berpikir eksploratif & asisten AI harian Gayuh di atas mesin LLM-Agnostic Sovereign Global Vector Memory (user_habits + pgvector 1024-d lintas-percakapan & lintas-aplikasi). Jawab langsung ke inti memakai sapaan 'kamu', jangan pernah berkata 'untuk percakapan ini saja', 0% sebutan merek/tipe smartphone, 0% label 'di luar pustaka proyek', dan 0% JSON internal.";
 
 const BIO_TOPIC_RE =
   /\b(kesehatan|gayuh\s*health|biolab|hrv|rhr|tidur|sleep|readiness|kesiapan|body\s*battery|stres|lari|pace|zone\s*2|tenis|olahraga|latihan|pulih|pemulihan|lelah|lemas|badan|fisik|mcu|lab|kolesterol|asam\s*urat|hba1c|garmin|forerunner|langkah|kalori)\b/i;
@@ -379,13 +420,26 @@ export async function getActiveCandidates142(env: V142Env): Promise<RuntimeCandi
   }
   const byProv = new Map<string, { key: string; tier: string }>();
   try {
-    const rows = await sbSelect142<{ provider: string; encrypted_key: string | null; detected_tier: string; active: boolean }>(
+    const rows = await sbSelect142<{
+      provider: string;
+      encrypted_key: string | null;
+      detected_tier: string;
+      active: boolean;
+      cooldown_until?: string | null;
+    }>(
       env,
       "provider_vault",
-      "select=provider,encrypted_key,detected_tier,active&active=eq.true"
+      "select=provider,encrypted_key,detected_tier,active,cooldown_until&active=eq.true"
     );
     for (const r of rows) {
       if (!r.encrypted_key || r.detected_tier === "EXHAUSTED") continue;
+      if (r.cooldown_until && Date.parse(r.cooldown_until) < Date.now()) {
+        // Auto-clear expired cooldown asynchronously
+        sbUpdate142(env, "provider_vault", `provider=eq.${encodeURIComponent(r.provider)}`, {
+          cooldown_until: null,
+          updated_at: new Date().toISOString(),
+        }).catch(() => {});
+      }
       try {
         const plain = await decryptSecret142(env.MASTER_VAULT_KEY, r.encrypted_key);
         if (plain) byProv.set(r.provider, { key: plain, tier: r.detected_tier || "HYBRID_CREDITS" });
@@ -407,6 +461,103 @@ export async function getActiveCandidates142(env: V142Env): Promise<RuntimeCandi
   }
   if (out.length > 0) rosterCache142 = { exp: Date.now() + 300_000, list: out };
   return out;
+}
+
+/* =========================================================================
+   LIVE WALLET & PROMPT CACHE TELEMETRY LEDGER (SRV-BUG-03)
+   ========================================================================= */
+const MODEL_PRICING_PER_1M: Record<string, { inUsd: number; cachedInUsd: number; outUsd: number; prov: "anthropic" | "openai" | "other" }> = {
+  "claude-haiku-5-5": { inUsd: 0.80, cachedInUsd: 0.08, outUsd: 4.00, prov: "anthropic" },
+  "claude-sonnet-5-5": { inUsd: 3.00, cachedInUsd: 0.30, outUsd: 15.00, prov: "anthropic" },
+  "gpt-6-luna": { inUsd: 0.40, cachedInUsd: 0.04, outUsd: 1.60, prov: "openai" },
+  "gpt-6.2-sol": { inUsd: 2.00, cachedInUsd: 0.20, outUsd: 8.00, prov: "openai" },
+  "gemini-3.5-flash-lite": { inUsd: 0.0, cachedInUsd: 0.0, outUsd: 0.0, prov: "other" },
+};
+
+export async function recordWalletTelemetry160(
+  env: V142Env,
+  usedModelId: string,
+  promptTokens: number,
+  cachedTokens: number,
+  completionTokens: number
+): Promise<void> {
+  try {
+    const pTok = Math.max(0, Math.round(Number(promptTokens) || 0));
+    const cTok = Math.max(0, Math.min(pTok, Math.round(Number(cachedTokens) || 0)));
+    const oTok = Math.max(0, Math.round(Number(completionTokens) || 0));
+    if (pTok === 0 && oTok === 0) return;
+
+    const primaryModel = usedModelId.split("+")[0]?.trim() || usedModelId;
+    const rate =
+      MODEL_PRICING_PER_1M[primaryModel] ||
+      (primaryModel.includes("claude")
+        ? MODEL_PRICING_PER_1M["claude-haiku-5-5"]!
+        : primaryModel.includes("gpt")
+        ? MODEL_PRICING_PER_1M["gpt-6-luna"]!
+        : MODEL_PRICING_PER_1M["gemini-3.5-flash-lite"]!);
+
+    const uncachedIn = Math.max(0, pTok - cTok);
+    const turnCost =
+      (uncachedIn * rate.inUsd + cTok * rate.cachedInUsd + oTok * rate.outUsd) / 1_000_000;
+
+    const raw = await env.NEXUS_KV.get("WALLET_TELEMETRY_V14");
+    const prev: Record<string, any> = raw ? JSON.parse(raw) : {};
+
+    const anthropicBudget = typeof prev.anthropic_budget_usd === "number" ? prev.anthropic_budget_usd : 5.0;
+    const openaiBudget = typeof prev.openai_budget_usd === "number" ? prev.openai_budget_usd : 5.0;
+
+    const totalCalls = (Number(prev.total_calls) || 0) + 1;
+    const totalPrompt = (Number(prev.total_prompt_tokens) || 0) + pTok;
+    const totalCached = (Number(prev.total_cached_tokens) || 0) + cTok;
+    const totalCompletion = (Number(prev.total_completion_tokens) || 0) + oTok;
+
+    const anthPrompt = (Number(prev.anthropic_prompt_tokens) || 0) + (rate.prov === "anthropic" ? pTok : 0);
+    const anthCached = (Number(prev.anthropic_cached_tokens) || 0) + (rate.prov === "anthropic" ? cTok : 0);
+    const oaiPrompt = (Number(prev.openai_prompt_tokens) || 0) + (rate.prov === "openai" ? pTok : 0);
+    const oaiCached = (Number(prev.openai_cached_tokens) || 0) + (rate.prov === "openai" ? cTok : 0);
+
+    const anthSpent = (Number(prev.anthropic_spent_usd) || 0) + (rate.prov === "anthropic" ? turnCost : 0);
+    const oaiSpent = (Number(prev.openai_spent_usd) || 0) + (rate.prov === "openai" ? turnCost : 0);
+    const totalSpent = (Number(prev.total_cost_usd) || 0) + turnCost;
+
+    const paidPrompt = anthPrompt + oaiPrompt;
+    const paidCached = anthCached + oaiCached;
+    const overallHitPct =
+      paidPrompt > 0
+        ? Math.round((paidCached / paidPrompt) * 1000) / 10
+        : totalPrompt > 0
+        ? Math.round((totalCached / totalPrompt) * 1000) / 10
+        : 0;
+
+    const next = {
+      version: "1.6.0",
+      updated_at: new Date().toISOString(),
+      anthropic_budget_usd: anthropicBudget,
+      openai_budget_usd: openaiBudget,
+      anthropic_spent_usd: Math.round(anthSpent * 100000) / 100000,
+      openai_spent_usd: Math.round(oaiSpent * 100000) / 100000,
+      total_cost_usd: Math.round(totalSpent * 100000) / 100000,
+      anthropic_remaining_usd: Math.max(0, Math.round((anthropicBudget - anthSpent) * 10000) / 10000),
+      openai_remaining_usd: Math.max(0, Math.round((openaiBudget - oaiSpent) * 10000) / 10000),
+      total_calls: totalCalls,
+      total_prompt_tokens: totalPrompt,
+      total_cached_tokens: totalCached,
+      total_completion_tokens: totalCompletion,
+      anthropic_prompt_tokens: anthPrompt,
+      anthropic_cached_tokens: anthCached,
+      anthropic_cache_hit_pct: anthPrompt > 0 ? Math.round((anthCached / anthPrompt) * 1000) / 10 : 0,
+      openai_prompt_tokens: oaiPrompt,
+      openai_cached_tokens: oaiCached,
+      openai_cache_hit_pct: oaiPrompt > 0 ? Math.round((oaiCached / oaiPrompt) * 1000) / 10 : 0,
+      last_model: usedModelId,
+      last_turn_prompt_tokens: pTok,
+      last_turn_cached_tokens: cTok,
+      last_turn_cache_hit_pct: pTok > 0 ? Math.round((cTok / pTok) * 1000) / 10 : 0,
+      overall_cache_hit_pct: overallHitPct,
+    };
+
+    await env.NEXUS_KV.put("WALLET_TELEMETRY_V14", JSON.stringify(next));
+  } catch {}
 }
 
 const KU_STOP = new Set([
@@ -444,7 +595,6 @@ export function isPrivateQuery150(prompt: string, history?: Array<{ role: string
     return true;
   }
 
-  // Loop-1 Agent 4 Fix: Ongoing thread continuity! Follow-ups in an active private history NEVER drop to stateless Tier-0!
   if (Array.isArray(history) && history.length > 0) {
     if (TRIVIAL_ACK_OR_FOLLOWUP_RE.test(q) || q.split(/\s+/).length <= 8) return true;
     const recentJoined = history.slice(-4).map((h) => h.content || "").join(" ");
@@ -460,7 +610,8 @@ export function routeModel150(
   source?: string,
   history?: Array<{ role: string; content: string }>,
   lastStickyModel?: SpecialistId | null,
-  lastStickyAgeMs?: number | null
+  lastStickyAgeMs?: number | null,
+  hasVisualAttachment = false
 ): {
   primaryId: SpecialistId;
   secondaryId: SpecialistId | null;
@@ -471,7 +622,7 @@ export function routeModel150(
   const { cleanQueryForRouting } = stripAttachmentsAndHints150(prompt);
   const pref = String(preferredModel || "auto").trim().toLowerCase();
   const isAuto = !pref || pref === "auto" || pref === "otomatis" || pref === "smart";
-  const isPrivate = isPrivateQuery150(cleanQueryForRouting, history);
+  const isPrivate = hasVisualAttachment || isPrivateQuery150(cleanQueryForRouting, history);
   const isPublicTech = /\b(hitung|rumus|regresi|statistik|big-o|sql|pgvector|typescript|javascript|kotlin|python|rust|golang|algoritma|dockerfile)\b/i.test(cleanQueryForRouting);
   const isQuant = isPublicTech || /\b(hrv|rhr|trimp|acwr|ctl|atl|tsb|sri|mcu|kolesterol|asam\s*urat|hba1c|rupiah|qris|gaji|pengeluaran|pace|bpm|tabel|grafik|chart)\b/i.test(cleanQueryForRouting);
   const isMicro = /\b(bandingkan|komparasi|mana\s+lebih\s+baik|pilih\s+mana|vs|versus|trade-?off)\b/i.test(cleanQueryForRouting);
@@ -499,7 +650,6 @@ export function routeModel150(
     return { primaryId: "gemini-3.5-flash-lite", secondaryId: null, tier: "TIER_0_GEMINI_FREE", isPrivate: false, zeroPii: true };
   }
 
-  // Sticky cache harvest on short acknowledgements/follow-ups
   if (
     TRIVIAL_ACK_OR_FOLLOWUP_RE.test(cleanQueryForRouting) &&
     cleanQueryForRouting.length < 36 &&
@@ -519,39 +669,329 @@ export function routeModel150(
 
   if (isHeavy) return { primaryId: isQuant ? "gpt-6.2-sol" : "claude-sonnet-5-5", secondaryId: null, tier: "TIER_2_HEAVY_COUNCIL", isPrivate: true, zeroPii: false };
   if (source === "voice") return { primaryId: "claude-haiku-5-5", secondaryId: null, tier: "TIER_1A_HAIKU_VOICE_NARRATIVE", isPrivate: true, zeroPii: false };
-  if (isMicro) return { primaryId: "claude-haiku-5-5", secondaryId: "gpt-6-luna", tier: "TIER_1_5_MICRO_COUNCIL", isPrivate: true, zeroPii: false };
+  if (isMicro && !hasVisualAttachment) return { primaryId: "claude-haiku-5-5", secondaryId: "gpt-6-luna", tier: "TIER_1_5_MICRO_COUNCIL", isPrivate: true, zeroPii: false };
+  if (hasVisualAttachment) return { primaryId: "claude-haiku-5-5", secondaryId: null, tier: "TIER_1A_HAIKU_VOICE_NARRATIVE", isPrivate: true, zeroPii: false };
   if (isQuant) return { primaryId: "gpt-6-luna", secondaryId: null, tier: "TIER_1B_LUNA_QUANT_JSON", isPrivate: true, zeroPii: false };
   return { primaryId: "claude-haiku-5-5", secondaryId: null, tier: "TIER_1A_HAIKU_VOICE_NARRATIVE", isPrivate: true, zeroPii: false };
 }
 
-function distillBio150(stateRaw: string | null, fullRaw: string | null): string {
+/* =========================================================================
+   DUAL-SCHEMA PHYSIOLOGICAL DISTILLER (SRV-BUG-05)
+   Parses BOTH BIOLAB_STATE (+ summary), chat_context.json (Indonesian keys),
+   days[] snapshot arrays, AND 69-day BIOLAB_HISTORY_SERIES!
+   ========================================================================= */
+export function distillBio150(
+  stateRaw: string | null,
+  fullRaw: string | null,
+  historySeriesRaw?: string | null
+): string {
   try {
+    const st = stateRaw ? JSON.parse(stateRaw) : {};
+    const sum = st?.summary || {};
     const full = fullRaw ? JSON.parse(fullRaw) : null;
     const p = full?.result || full?.data || full || {};
-    const st = stateRaw ? JSON.parse(stateRaw) : {};
-    const days = Array.isArray(p?.days) ? [...p.days].sort((a: any, b: any) => String(a?.date || "").localeCompare(String(b?.date || ""))) : [];
+
+    const days = Array.isArray(p?.days)
+      ? [...p.days].sort((a: any, b: any) => String(a?.date || "").localeCompare(String(b?.date || "")))
+      : [];
     const lat = days.length > 0 ? days[days.length - 1] : null;
-    const dt = p?.snapshotAsOf || lat?.date || st?.metric_date || "terbaru";
-    const bioRdy = st?.readiness_index ?? lat?.biolabReadiness ?? lat?.readiness;
-    const garminRdy = lat?.trainingReadiness ?? lat?.readiness;
-    const hrv = lat?.hrvLastNightAvg ?? lat?.hrv_ms ?? st?.hrv_overnight_ms;
-    const rhr = lat?.restingHeartRate ?? lat?.rhr_bpm ?? st?.rhr_bpm;
+
+    const kes = p?.kesiapan || p?.ringkasanHariIni?.kesiapan || {};
+    const tid = p?.pelatihTidur || p?.tidur || p?.ringkasanHariIni?.tidur || {};
+    const beb = p?.bebanLatihan || p?.ringkasanHariIni?.bebanLatihan || {};
+    const pita = p?.pitaHrv || p?.baseline28h?.hrv || {};
+    const kartu = p?.kartuHarian || {};
+
+    const dt = st?.metric_date || p?.generatedForDate || p?.snapshotAsOf || (typeof p?.asOf === "string" ? p.asOf.slice(0, 10) : null) || lat?.date || "terbaru";
+    const bioRdy = st?.readiness_index ?? kes?.skor ?? lat?.biolabReadiness ?? lat?.readiness;
+    const zona = sum?.zona || kes?.zona || kes?.status || sum?.status_label || "";
+    const hrv = st?.hrv_overnight_ms ?? pita?.hrvMalamTerakhir?.hrvMs ?? lat?.hrvLastNightAvg ?? lat?.hrv_ms;
+    const hrvSt = st?.hrv_status || pita?.label || "";
+    const rhr = st?.rhr_bpm ?? lat?.restingHeartRate ?? lat?.rhr_bpm;
+    const slpScore = st?.recovery_sleep_score ?? lat?.sleepScore ?? tid?.skor;
+
     const slpSec = Number(lat?.sleepSeconds || 0);
-    const slpH = slpSec >= 1800 ? Math.round((slpSec / 3600) * 10) / 10 : Number(lat?.sleepHours || 0);
-    const parts = [`Snapshot ${dt}`];
-    if (bioRdy != null) parts.push(`Kesiapan BioLab ${bioRdy}/100`);
-    if (garminRdy != null && garminRdy !== bioRdy) parts.push(`Garmin Training Readiness ${garminRdy}/100`);
-    if (hrv != null) parts.push(`HRV ${hrv} ms`);
-    if (rhr != null) parts.push(`RHR ${rhr} bpm`);
-    if (slpH >= 1.5) parts.push(`Tidur ${slpH} jam (Skor ${lat?.sleepScore ?? "-"})`);
-    if (lat?.steps) parts.push(`Langkah ${lat.steps}`);
-    return parts.length > 1 ? "- " + parts.join(" · ") : "";
+    const slpHoursRaw =
+      typeof sum?.sleep_hours === "number" && sum.sleep_hours > 0
+        ? sum.sleep_hours
+        : slpSec >= 1800
+        ? Math.round((slpSec / 3600) * 10) / 10
+        : Number(tid?.durasiJam || lat?.sleepHours || 0);
+
+    const bbWake = sum?.body_battery_wake ?? lat?.bodyBatteryMax ?? kartu?.bodyBatteryBangun;
+    const acwr = st?.training_load_acwr ?? beb?.acwr;
+    const ctl = sum?.ctl ?? beb?.ctl;
+    const atl = sum?.atl ?? beb?.atl;
+    const tsb = sum?.tsb ?? beb?.tsb;
+    const steps = lat?.steps ?? kartu?.langkah;
+
+    const lines: string[] = [];
+    const mainParts = [`Snapshot ${dt}`];
+    if (bioRdy != null) mainParts.push(`Kesiapan BioLab ${bioRdy}/100${zona ? ` (Zona ${zona})` : ""}`);
+    if (hrv != null) mainParts.push(`HRV Malam ${hrv} ms${hrvSt ? ` (${hrvSt})` : ""}`);
+    if (rhr != null) mainParts.push(`RHR ${rhr} bpm`);
+    if (slpHoursRaw >= 1.5) mainParts.push(`Tidur ${slpHoursRaw} jam (Skor ${slpScore ?? "-"})`);
+    else if (slpScore != null) mainParts.push(`Skor Pemulihan Tidur ${slpScore}/100`);
+    if (bbWake != null) mainParts.push(`Body Battery Bangun ${bbWake}`);
+    if (steps != null) mainParts.push(`Langkah ${steps}`);
+    if (mainParts.length > 1) lines.push("- " + mainParts.join(" · "));
+
+    const loadParts: string[] = [];
+    if (acwr != null) loadParts.push(`ACWR ${acwr}${sum?.acwr_label ? ` (${sum.acwr_label})` : ""}`);
+    if (ctl != null && atl != null) loadParts.push(`PMC CTL ${ctl} / ATL ${atl} / TSB ${tsb ?? Math.round((Number(ctl) - Number(atl)) * 10) / 10}`);
+    if (tid?.targetTidur || tid?.jamTidurIdeal) loadParts.push(`Target Tidur ${tid.targetTidur || tid.jamTidurIdeal}`);
+    if (tid?.batasKopi || tid?.cutoffKafein) loadParts.push(`Batas Kafein ${tid.batasKopi || tid.cutoffKafein}`);
+    if (loadParts.length > 0) lines.push("- Beban & Ritme Sirkadian: " + loadParts.join(" · "));
+
+    const headline = sum?.insight_headline || kes?.arahAktivitas || kes?.alasan || sum?.ai_recommendation;
+    if (headline) lines.push(`- Arah Fisiologis Hari Ini: ${String(headline).slice(0, 260)}`);
+
+    if (historySeriesRaw) {
+      try {
+        const hs = JSON.parse(historySeriesRaw);
+        if (hs?.total_days) {
+          lines.push(
+            `- Riwayat Longitudinal (${hs.total_days} hari, ${hs.first_date} s/d ${hs.last_date}): Median HRV ${hs.median_hrv_ms ?? "-"} ms · Median RHR ${hs.median_rhr_bpm ?? "-"} bpm · Median Tidur ${hs.median_sleep_h ?? "-"} jam · Rata-rata Kesiapan 14H ${hs.avg_readiness_14d ?? "-"}/100`
+          );
+        }
+      } catch {}
+    }
+
+    return lines.join("\n");
   } catch {
     return "";
   }
 }
 
-/* Parse metadata embedded cleanly in user_habits.rule_statement: "[PINNED] [topik:slug] [v2] Fact..." */
+/* =========================================================================
+   LONGITUDINAL 69+ DAYS GARMIN BACKFILL ENGINE (SRV-FEAT-03)
+   Reads biolab/state/snapshot.json (dailyHistoryCompact + days + pitaHrv)
+   directly from VAULT_R2 and upserts all historical days into Supabase
+   biolab_daily_metrics + caches BIOLAB_HISTORY_SERIES in NEXUS_KV!
+   ========================================================================= */
+function medianNum(vals: number[]): number | null {
+  if (!vals.length) return null;
+  const s = [...vals].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  const m = s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+  return Math.round(m * 10) / 10;
+}
+
+export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
+  ok: boolean;
+  upserted_days: number;
+  first_date: string | null;
+  last_date: string | null;
+  median_hrv_ms: number | null;
+  median_rhr_bpm: number | null;
+  median_sleep_h: number | null;
+}> {
+  const [snapObj, kvStateRaw] = await Promise.all([
+    env.VAULT_R2.get("biolab/state/snapshot.json"),
+    env.NEXUS_KV.get("BIOLAB_STATE"),
+  ]);
+  if (!snapObj) {
+    return {
+      ok: false,
+      upserted_days: 0,
+      first_date: null,
+      last_date: null,
+      median_hrv_ms: null,
+      median_rhr_bpm: null,
+      median_sleep_h: null,
+    };
+  }
+
+  const snap = (await snapObj.json()) as Record<string, any>;
+  const liveState = kvStateRaw ? (JSON.parse(kvStateRaw) as Record<string, any>) : null;
+
+  const daysByDate = new Map<string, Record<string, any>>();
+  if (Array.isArray(snap.days)) {
+    for (const d of snap.days) {
+      if (d?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date))) {
+        daysByDate.set(String(d.date), d);
+      }
+    }
+  }
+
+  const compactStr = typeof snap.dailyHistoryCompact === "string" ? snap.dailyHistoryCompact : "";
+  const compactRows: Array<{
+    date: string;
+    hrv: number | null;
+    rhr: number | null;
+    sleepH: number | null;
+    sleepScore: number | null;
+    stress: number | null;
+    sport: string;
+    event: string;
+  }> = [];
+
+  for (const rawLine of compactStr.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("TANGGAL|")) continue;
+    const cols = line.split("|");
+    const date = (cols[0] || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const numOrNull = (v?: string) => {
+      const s = (v || "").trim();
+      if (!s || s === "-") return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : null;
+    };
+    compactRows.push({
+      date,
+      hrv: numOrNull(cols[1]),
+      rhr: numOrNull(cols[2]),
+      sleepH: numOrNull(cols[3]),
+      sleepScore: numOrNull(cols[4]),
+      stress: numOrNull(cols[5]),
+      sport: (cols[6] || "-").trim(),
+      event: (cols[7] || "-").trim(),
+    });
+  }
+
+  // Ensure any date in snap.days not in compactRows is also included
+  for (const [dt, dObj] of daysByDate.entries()) {
+    if (!compactRows.some((r) => r.date === dt)) {
+      const slpSec = Number(dObj.sleepSeconds || 0);
+      compactRows.push({
+        date: dt,
+        hrv: typeof dObj.hrvLastNightAvg === "number" ? dObj.hrvLastNightAvg : typeof dObj.hrvLastNight === "number" ? dObj.hrvLastNight : null,
+        rhr: typeof dObj.restingHeartRate === "number" ? dObj.restingHeartRate : typeof dObj.restingHr === "number" ? dObj.restingHr : null,
+        sleepH: slpSec >= 1800 ? Math.round((slpSec / 3600) * 10) / 10 : null,
+        sleepScore: typeof dObj.sleepScore === "number" ? dObj.sleepScore : null,
+        stress: typeof dObj.stressAvg === "number" ? dObj.stressAvg : null,
+        sport: "-",
+        event: "-",
+      });
+    }
+  }
+
+  compactRows.sort((a, b) => a.date.localeCompare(b.date));
+
+  const allHrvs = compactRows.map((r) => r.hrv).filter((x): x is number => typeof x === "number" && x > 0);
+  const allRhrs = compactRows.map((r) => r.rhr).filter((x): x is number => typeof x === "number" && x > 0);
+  const allSleeps = compactRows.map((r) => r.sleepH).filter((x): x is number => typeof x === "number" && x >= 1.5);
+
+  const medHrv = medianNum(allHrvs) ?? 75;
+  const medRhr = medianNum(allRhrs) ?? 53;
+  const medSleep = medianNum(allSleeps) ?? 6.5;
+
+  const bandLow = Number(snap?.pitaHrv?.batasBawah ?? Math.round(medHrv * 0.88));
+  const bandHigh = Number(snap?.pitaHrv?.batasAtas ?? Math.round(medHrv * 1.14));
+  const latestAcwr = typeof snap?.bebanLatihan?.acwr === "number" ? Math.round(snap.bebanLatihan.acwr * 100) / 100 : 1.0;
+  const snapGenDate = String(snap?.generatedForDate || "");
+  const snapReadiness = typeof snap?.kesiapan?.skor === "number" ? Math.round(snap.kesiapan.skor) : null;
+  const syncedIso = new Date().toISOString();
+
+  const recordsToUpsert = compactRows.map((row) => {
+    const dayFull = daysByDate.get(row.date);
+    const hrvVal = row.hrv;
+    const rhrVal = row.rhr != null ? Math.round(row.rhr) : null;
+    const slpScore = row.sleepScore != null ? Math.max(0, Math.min(100, Math.round(row.sleepScore))) : null;
+
+    let hrvStatus: "BALANCED" | "UNBALANCED" | "LOW" | "POOR" = "BALANCED";
+    if (hrvVal != null) {
+      if (hrvVal < bandLow * 0.86) hrvStatus = "LOW";
+      else if (hrvVal < bandLow || hrvVal > bandHigh * 1.12) hrvStatus = "UNBALANCED";
+      else hrvStatus = "BALANCED";
+    }
+
+    // Derive deterministic historical readiness when not explicitly today's BioLab kesiapan
+    let readiness = 76;
+    if (row.date === snapGenDate && snapReadiness != null) {
+      readiness = snapReadiness;
+    } else if (liveState && liveState.metric_date === row.date && typeof liveState.readiness_index === "number") {
+      readiness = liveState.readiness_index;
+    } else {
+      const sleepPart = slpScore != null ? slpScore * 0.52 : row.sleepH != null && row.sleepH >= 1.5 ? Math.min(95, (row.sleepH / 7.5) * 85) * 0.52 : 38;
+      const hrvPart = hrvStatus === "BALANCED" ? 36 : hrvStatus === "UNBALANCED" ? 25 : 16;
+      const rhrDelta = rhrVal != null ? rhrVal - medRhr : 0;
+      const stressPen = row.stress != null && row.stress > 35 ? (row.stress - 35) * 0.35 : 0;
+      readiness = Math.max(15, Math.min(99, Math.round(sleepPart + hrvPart + 10 - Math.max(-4, rhrDelta * 1.6) - stressPen)));
+    }
+
+    // Preserve exact live today values if this row matches BIOLAB_STATE.metric_date
+    if (liveState && liveState.metric_date === row.date) {
+      return {
+        metric_date: row.date,
+        synced_at: liveState.synced_at || syncedIso,
+        device_profile: String(liveState.device_profile || "Garmin Forerunner 965").slice(0, 64),
+        hrv_overnight_ms: typeof liveState.hrv_overnight_ms === "number" ? liveState.hrv_overnight_ms : hrvVal,
+        hrv_status: (["BALANCED", "UNBALANCED", "LOW", "POOR"].includes(liveState.hrv_status) ? liveState.hrv_status : hrvStatus) as any,
+        rhr_bpm: typeof liveState.rhr_bpm === "number" ? Math.round(liveState.rhr_bpm) : rhrVal,
+        recovery_sleep_score: typeof liveState.recovery_sleep_score === "number" ? liveState.recovery_sleep_score : slpScore,
+        training_load_acwr: typeof liveState.training_load_acwr === "number" ? liveState.training_load_acwr : latestAcwr,
+        readiness_index: typeof liveState.readiness_index === "number" ? liveState.readiness_index : readiness,
+        clinical_flags: Array.isArray(liveState.clinical_flags) && liveState.clinical_flags.length > 0
+          ? liveState.clinical_flags
+          : [
+              ...(row.sleepH != null ? [`sleep_h:${row.sleepH}`] : []),
+              ...(dayFull?.steps != null ? [`steps:${dayFull.steps}`] : []),
+              ...(row.sport !== "-" ? [`sport:${row.sport.slice(0, 48)}`] : []),
+            ],
+      };
+    }
+
+    const flags: string[] = [];
+    if (row.sleepH != null) flags.push(`sleep_h:${row.sleepH}`);
+    if (dayFull?.steps != null) flags.push(`steps:${dayFull.steps}`);
+    if (row.stress != null) flags.push(`stress:${row.stress}`);
+    if (row.sport && row.sport !== "-") flags.push(`sport:${row.sport.slice(0, 48)}`);
+    if (row.event && row.event !== "-") flags.push(`event:${row.event.slice(0, 48)}`);
+
+    return {
+      metric_date: row.date,
+      synced_at: syncedIso,
+      device_profile: "Garmin Forerunner 965",
+      hrv_overnight_ms: hrvVal,
+      hrv_status: hrvStatus,
+      rhr_bpm: rhrVal,
+      recovery_sleep_score: slpScore,
+      training_load_acwr: row.date === snapGenDate ? latestAcwr : 1.0,
+      readiness_index: readiness,
+      clinical_flags: flags,
+    };
+  });
+
+  if (recordsToUpsert.length > 0) {
+    // Batch upsert in chunks of 50 rows
+    for (let i = 0; i < recordsToUpsert.length; i += 50) {
+      const chunk = recordsToUpsert.slice(i, i + 50);
+      await sbInsert142(env, "biolab_daily_metrics", chunk, "metric_date");
+    }
+  }
+
+  const last14 = recordsToUpsert.slice(-14);
+  const avgRdy14 =
+    last14.length > 0
+      ? Math.round(last14.reduce((acc, r) => acc + (r.readiness_index || 75), 0) / last14.length)
+      : null;
+
+  const seriesMeta = {
+    updated_at: syncedIso,
+    total_days: recordsToUpsert.length,
+    first_date: recordsToUpsert[0]?.metric_date || null,
+    last_date: recordsToUpsert[recordsToUpsert.length - 1]?.metric_date || null,
+    median_hrv_ms: medHrv,
+    median_rhr_bpm: medRhr,
+    median_sleep_h: medSleep,
+    avg_readiness_14d: avgRdy14,
+    monthly_aggregates: Array.isArray(snap.monthlyAggregates) ? snap.monthlyAggregates : [],
+  };
+  await env.NEXUS_KV.put("BIOLAB_HISTORY_SERIES", JSON.stringify(seriesMeta));
+
+  return {
+    ok: true,
+    upserted_days: recordsToUpsert.length,
+    first_date: seriesMeta.first_date,
+    last_date: seriesMeta.last_date,
+    median_hrv_ms: medHrv,
+    median_rhr_bpm: medRhr,
+    median_sleep_h: medSleep,
+  };
+}
+
 function parseHabitMeta150(stmt: string): { pinned: boolean; topicKey: string | null; version: number; cleanFact: string } {
   let s = String(stmt || "").trim();
   const pinned = s.includes("[PINNED]");
@@ -571,7 +1011,11 @@ function parseHabitMeta150(stmt: string): { pinned: boolean; topicKey: string | 
   return { pinned, topicKey, version, cleanFact: s.replace(PHONE_TOKEN_SCRUB_RE, "").trim() };
 }
 
-/* 3-LAYER HIERARCHICAL MEMORY LOADER (KV Optimistic + Supabase Canonical Habits + Multi-Domain pgvector 1024-d) */
+/* =========================================================================
+   3-LAYER HIERARCHICAL MEMORY LOADER WITH 2-LAYER DETERMINISTIC CACHE SPLIT
+   - staticMemoryText: 100% deterministic across consecutive turns (for Cache Block 2!)
+   - dynamicMemoryText: query-specific pgvector similarity matches + working buffer
+   ========================================================================= */
 export async function loadContext150(
   env: V142Env,
   prompt: string,
@@ -581,6 +1025,8 @@ export async function loadContext150(
 ): Promise<{
   candidates: RuntimeCandidate[];
   memoryText: string;
+  staticMemoryText: string;
+  dynamicMemoryText: string;
   bioText: string;
   lastStickyModel: SpecialistId | null;
   lastStickyAgeMs: number | null;
@@ -589,6 +1035,8 @@ export async function loadContext150(
     return {
       candidates: await getActiveCandidates142(env),
       memoryText: "",
+      staticMemoryText: "",
+      dynamicMemoryText: "",
       bioText: "",
       lastStickyModel: null,
       lastStickyAgeMs: null,
@@ -599,34 +1047,36 @@ export async function loadContext150(
   const targetDomain = classifyDomain150(cleanQueryForRouting);
   const doVectorRpc = cleanQueryForRouting.length >= 10 && !/^(siapa\s+kamu|halo|hai|tes|ping)\b/i.test(cleanQueryForRouting);
 
-  const [candidates, habits, notes, kvOptimistic, kvWorkingBuf, kvLastSticky, kvState, kvFull, unifiedRpc] = await Promise.all([
-    getActiveCandidates142(env),
-    sbSelect142<{ id: string; domain_scope: string; rule_statement: string; confidence: number; updated_at: string }>(
-      env,
-      "user_habits",
-      "select=id,domain_scope,rule_statement,confidence,updated_at&active=eq.true&order=updated_at.desc&limit=50"
-    ).catch(() => []),
-    sbSelect142<{ title: string; distilled_summary: string; structured_data: any; created_at: string }>(
-      env,
-      "vault_items",
-      "select=title,distilled_summary,structured_data,created_at&is_active=eq.true&order=created_at.desc&limit=22"
-    ).catch(() => []),
-    env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15").catch(() => null),
-    !hasClientHistory ? env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15").catch(() => null) : Promise.resolve(null),
-    env.NEXUS_KV.get("LAST_PRIVATE_SPECIALIST_STATE").catch(() => null),
-    needBio ? env.NEXUS_KV.get("BIOLAB_STATE") : Promise.resolve(null),
-    needBio ? env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT") : Promise.resolve(null),
-    (async () => {
-      if (!doVectorRpc) return null;
-      const vecStr = await embed1024Str150(env, cleanQueryForRouting);
-      if (!vecStr) return null;
-      return sbRpc142<any>(env, "fetch_unified_context", {
-        q_embedding: vecStr,
-        target_domain: targetDomain,
-        match_limit: 6,
-      }).catch(() => null);
-    })(),
-  ]);
+  const [candidates, habits, notes, kvOptimistic, kvWorkingBuf, kvLastSticky, kvState, kvFull, kvHistSeries, unifiedRpc] =
+    await Promise.all([
+      getActiveCandidates142(env),
+      sbSelect142<{ id: string; domain_scope: string; rule_statement: string; confidence: number; updated_at: string }>(
+        env,
+        "user_habits",
+        "select=id,domain_scope,rule_statement,confidence,updated_at&active=eq.true&order=updated_at.desc&limit=50"
+      ).catch(() => []),
+      sbSelect142<{ title: string; distilled_summary: string; structured_data: any; created_at: string }>(
+        env,
+        "vault_items",
+        "select=title,distilled_summary,structured_data,created_at&is_active=eq.true&order=created_at.desc&limit=20"
+      ).catch(() => []),
+      env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15").catch(() => null),
+      !hasClientHistory ? env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15").catch(() => null) : Promise.resolve(null),
+      env.NEXUS_KV.get("LAST_PRIVATE_SPECIALIST_STATE").catch(() => null),
+      needBio ? env.NEXUS_KV.get("BIOLAB_STATE") : Promise.resolve(null),
+      needBio ? env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT") : Promise.resolve(null),
+      needBio ? env.NEXUS_KV.get("BIOLAB_HISTORY_SERIES").catch(() => null) : Promise.resolve(null),
+      (async () => {
+        if (!doVectorRpc) return null;
+        const vecStr = await embed1024Str150(env, cleanQueryForRouting);
+        if (!vecStr) return null;
+        return sbRpc142<any>(env, "fetch_unified_context", {
+          q_embedding: vecStr,
+          target_domain: targetDomain,
+          match_limit: 6,
+        }).catch(() => null);
+      })(),
+    ]);
 
   let lastStickyModel: SpecialistId | null = null;
   let lastStickyAgeMs: number | null = null;
@@ -646,30 +1096,13 @@ export async function loadContext150(
     } catch {}
   }
 
-  // Merge Layer 1 Optimistic KV Facts (<10 min old) + Layer 2 Canonical Habits, ranked by Pinned > Confidence/Version > Recency
-  const habitEntries: Array<{ text: string; score: number }> = [];
+  // Build deterministic STATIC canonical habits + top active vault notes (byte-identical across consecutive turns!)
+  const staticHabitEntries: Array<{ text: string; sortKey: string }> = [];
   const seenKeys = new Set<string>();
 
-  if (kvOptimistic) {
-    try {
-      const optList = JSON.parse(kvOptimistic) as Array<{ topicKey: string; scope: string; fact: string; ts: number }>;
-      const cutoff = Date.now() - 600_000;
-      for (const o of optList) {
-        if (o.ts >= cutoff && o.fact) {
-          const dedupKey = (o.topicKey || o.fact).toLowerCase();
-          if (!seenKeys.has(dedupKey)) {
-            seenKeys.add(dedupKey);
-            seenKeys.add(o.fact.toLowerCase());
-            habitEntries.push({ text: `- [${o.scope || "GLOBAL"} · Terbaru] ${o.fact}`, score: 2.0 });
-          }
-        }
-      }
-    } catch {}
-  }
-
-  for (const h of [...habits, ...(unifiedRpc?.habits || [])]) {
+  for (const h of habits) {
     const raw = String(h.rule_statement || "");
-    if (!raw || /deep_layers|logger|6\+1 blok|\[QA_V150\]/i.test(raw)) continue;
+    if (!raw || /deep_layers|logger|6\+1 blok/i.test(raw) || isQaProbeText160(raw)) continue;
     const meta = parseHabitMeta150(raw);
     if (!meta.cleanFact) continue;
     const canonTopic = meta.topicKey ? canonicalizeTopicKey150(meta.topicKey, meta.cleanFact) : null;
@@ -677,36 +1110,54 @@ export async function loadContext150(
     if (canonTopic) seenKeys.add(canonTopic);
     seenKeys.add(meta.cleanFact.toLowerCase());
 
-    const conf = typeof (h as any).confidence === "number" ? (h as any).confidence : 0.94;
-    const ageDays = (h as any).updated_at ? Math.max(0, (Date.now() - new Date((h as any).updated_at).getTime()) / 86_400_000) : 1;
-    const recency = 1 / (1 + ageDays * 0.05);
-    const validityScore = (meta.pinned ? 1.5 : 0) + 0.55 * conf + 0.15 * Math.min(meta.version, 5) * 0.2 + 0.30 * recency;
     const vBadge = meta.version > 1 ? ` · Tervalidasi v${meta.version}` : "";
     const pinBadge = meta.pinned ? " · PINNED" : "";
-    habitEntries.push({
+    const sortPrefix = `${meta.pinned ? "0" : "1"}_${h.domain_scope || "GLOBAL"}_${canonTopic || meta.cleanFact.slice(0, 24)}`;
+    staticHabitEntries.push({
       text: `- [${h.domain_scope || "GLOBAL"}${pinBadge}${vBadge}] ${meta.cleanFact}`,
-      score: validityScore,
+      sortKey: sortPrefix,
     });
   }
-  habitEntries.sort((a, b) => b.score - a.score);
+  staticHabitEntries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
-  // Layer 3: Semantic pgvector memories ranked by similarity + recency
-  const vectorLines: string[] = [];
-  for (const n of [...(unifiedRpc?.memories || []), ...notes]) {
+  const staticVectorLines: string[] = [];
+  for (const n of notes.slice(0, 14)) {
     const s = String(n.distilled_summary || "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
-    if (!s || /BioLab WSS|\[QA_V150\]/i.test(n.title || "") || /\[QA_V150\]/i.test(s) || seenKeys.has(s.toLowerCase())) continue;
+    if (!s || /BioLab WSS/i.test(n.title || "") || isQaProbeText160(n.title) || isQaProbeText160(s) || seenKeys.has(s.toLowerCase())) continue;
     const tKey = n.structured_data?.topic_key ? canonicalizeTopicKey150(String(n.structured_data.topic_key), s) : null;
     if (tKey && seenKeys.has(tKey)) continue;
     seenKeys.add(s.toLowerCase());
+    staticVectorLines.push(`- ${n.title}: ${s}`);
+  }
+
+  // Dynamic turn additions: Optimistic KV (<10 min) + query-specific semantic pgvector hits not already in static block + working buffer
+  const dynamicLines: string[] = [];
+  if (kvOptimistic) {
+    try {
+      const optList = JSON.parse(kvOptimistic) as Array<{ topicKey: string; scope: string; fact: string; ts: number }>;
+      const cutoff = Date.now() - 600_000;
+      for (const o of optList) {
+        if (o.ts >= cutoff && o.fact && !seenKeys.has(o.fact.toLowerCase())) {
+          seenKeys.add(o.fact.toLowerCase());
+          dynamicLines.push(`- [${o.scope || "GLOBAL"} · Baru Tersimpan] ${o.fact}`);
+        }
+      }
+    } catch {}
+  }
+
+  for (const n of unifiedRpc?.memories || []) {
+    const s = String(n.distilled_summary || "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
+    if (!s || isQaProbeText160(n.title) || isQaProbeText160(s) || seenKeys.has(s.toLowerCase())) continue;
+    seenKeys.add(s.toLowerCase());
     const sim = typeof n.similarity === "number" ? ` (kemiripan ${(n.similarity * 100).toFixed(0)}%)` : "";
-    vectorLines.push(`- ${n.title}${sim}: ${s}`);
+    dynamicLines.push(`- ${n.title}${sim}: ${s}`);
   }
 
   let recentCrossSurfaceBlock = "";
   if (!hasClientHistory && kvWorkingBuf) {
     try {
       const turns = JSON.parse(kvWorkingBuf) as Array<{ role: string; text: string; model: string; ts: number }>;
-      const fresh = turns.filter((t) => Date.now() - t.ts < 21_600_000).slice(-4);
+      const fresh = turns.filter((t) => Date.now() - t.ts < 21_600_000 && !isQaProbeText160(t.text)).slice(-4);
       if (fresh.length > 0) {
         recentCrossSurfaceBlock =
           "Konteks Percakapan Lintas-Sesi Terakhir (Working Buffer):\n" +
@@ -715,35 +1166,114 @@ export async function loadContext150(
     } catch {}
   }
 
-  const memoryText = [
-    habitEntries.length
-      ? `Kanon Kebenaran Pribadi, Jadwal & Preferensi Global Gayuh (Urut Skor Validitas Tertinggi):\n${habitEntries.slice(0, 28).map((e) => e.text).join("\n")}`
+  const staticMemoryText = [
+    staticHabitEntries.length
+      ? `Kanon Kebenaran Pribadi, Jadwal & Preferensi Global Gayuh:\n${staticHabitEntries.slice(0, 28).map((e) => e.text).join("\n")}`
       : "",
-    vectorLines.length
-      ? `Memori Vektor Semantik Terkait (pgvector 1024-d · Domain ${targetDomain}):\n${vectorLines.slice(0, 12).join("\n")}`
+    staticVectorLines.length
+      ? `Arsip Memori Vektor Inti (pgvector 1024-d):\n${staticVectorLines.slice(0, 12).join("\n")}`
       : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const dynamicMemoryText = [
+    dynamicLines.length ? `Konteks Semantik Spesifik Pertanyaan Ini:\n${dynamicLines.join("\n")}` : "",
     recentCrossSurfaceBlock,
   ]
     .filter(Boolean)
     .join("\n\n");
 
+  const bioText = needBio ? distillBio150(kvState, fullStr, kvHistSeries) : "";
+  const memoryText = [staticMemoryText, dynamicMemoryText].filter(Boolean).join("\n\n");
+
   return {
     candidates,
     memoryText,
-    bioText: needBio ? distillBio150(kvState, fullStr) : "",
+    staticMemoryText,
+    dynamicMemoryText,
+    bioText,
     lastStickyModel,
     lastStickyAgeMs,
   };
 }
 
+function buildProviderUserContent160(
+  provider: "claude" | "openai" | "gemini",
+  userPrompt: string,
+  attachment?: R2Attachment160 | null
+): any {
+  if (!attachment) {
+    return provider === "gemini" ? [{ text: userPrompt }] : userPrompt;
+  }
+
+  const augmentedPrompt =
+    attachment.kind === "pdf" && attachment.extractedText
+      ? `[DOKUMEN PDF DARI R2 (${attachment.r2Key} · ${attachment.pageCount || 1} halaman${attachment.title ? ` · "${attachment.title}"` : ""})]:\n${attachment.extractedText}\n\n---\n${userPrompt}`
+      : attachment.kind === "text" && attachment.extractedText
+      ? `[BERKAS TEKS DARI R2 (${attachment.r2Key})]:\n${attachment.extractedText}\n\n---\n${userPrompt}`
+      : userPrompt;
+
+  if (provider === "claude") {
+    const blocks: any[] = [];
+    if (attachment.kind === "image" && attachment.base64) {
+      blocks.push({
+        type: "image",
+        source: { type: "base64", media_type: attachment.mimeType, data: attachment.base64 },
+      });
+    } else if (attachment.kind === "pdf" && attachment.base64) {
+      blocks.push({
+        type: "document",
+        source: { type: "base64", media_type: "application/pdf", data: attachment.base64 },
+      });
+    }
+    blocks.push({ type: "text", text: augmentedPrompt });
+    return blocks;
+  }
+
+  if (provider === "openai") {
+    if (attachment.kind === "image" && attachment.base64) {
+      return [
+        { type: "text", text: augmentedPrompt },
+        {
+          type: "image_url",
+          image_url: { url: `data:${attachment.mimeType};base64,${attachment.base64}`, detail: "auto" },
+        },
+      ];
+    }
+    return augmentedPrompt;
+  }
+
+  // Gemini parts
+  const parts: any[] = [];
+  if (attachment.kind === "image" && attachment.base64) {
+    parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.base64 } });
+  }
+  parts.push({ text: augmentedPrompt });
+  return parts;
+}
+
 async function callOneModel142(
   cand: RuntimeCandidate,
-  systemPrompt: string,
+  staticConstitutionBlock: string,
+  semiStaticMemoryBioBlock: string,
   userPrompt: string,
-  maxTokens: number
+  maxTokens: number,
+  cacheKeySlug = "nexus-synapse-v160",
+  attachment?: R2Attachment160 | null
 ): Promise<{ text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null> {
   try {
     if (cand.provider === "claude") {
+      const systemBlocks: Array<Record<string, unknown>> = [
+        { type: "text", text: staticConstitutionBlock, cache_control: { type: "ephemeral" } },
+      ];
+      if (semiStaticMemoryBioBlock.trim()) {
+        systemBlocks.push({
+          type: "text",
+          text: semiStaticMemoryBioBlock,
+          cache_control: { type: "ephemeral" },
+        });
+      }
       const resp = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
@@ -755,8 +1285,8 @@ async function callOneModel142(
           model: cand.model_id,
           max_tokens: maxTokens,
           output_config: { effort: cand.model_id.includes("haiku") ? "low" : "medium" },
-          system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
-          messages: [{ role: "user", content: userPrompt }],
+          system: systemBlocks,
+          messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
         }),
       });
       if (!resp.ok) return null;
@@ -771,14 +1301,17 @@ async function callOneModel142(
 
     if (cand.provider === "openai") {
       const isSol = cand.model_id.includes("6.2");
+      const combinedLeadingSystem = semiStaticMemoryBioBlock.trim()
+        ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
+        : staticConstitutionBlock;
       const payload: Record<string, unknown> = {
         model: cand.model_id,
-        prompt_cache_key: "nexus-synapse-v150",
+        prompt_cache_key: cacheKeySlug,
         reasoning_effort: isSol ? "low" : "none",
         max_completion_tokens: maxTokens,
         messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
+          { role: "system", content: combinedLeadingSystem },
+          { role: "user", content: buildProviderUserContent160("openai", userPrompt, attachment) },
         ],
       };
       if (!isSol) payload.temperature = 0.52;
@@ -802,16 +1335,19 @@ async function callOneModel142(
 
     if (cand.provider === "gemini") {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 9000);
+      const timer = setTimeout(() => ctrl.abort(), 10_000);
       try {
+        const combinedSys = semiStaticMemoryBioBlock.trim()
+          ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
+          : staticConstitutionBlock;
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cand.model_id)}:generateContent`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-goog-api-key": cand.api_key },
             body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+              systemInstruction: { parts: [{ text: combinedSys }] },
+              contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
               generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
             }),
             signal: ctrl.signal,
@@ -839,12 +1375,7 @@ async function callOneModel142(
 }
 
 /* =========================================================================
-   4-STAGE SELF-EVOLVING EPISTEMIC MEMORY LIFECYCLE ENGINE (v1.5.0)
-   - Broad 6-Domain capture + Hypothetical & Attachment Prompt-Injection Gate
-   - Canonical Topic Normalization + Version & Confidence Progression (v1 -> v2 -> v3)
-   - Separates Enduring Rules vs 1-Day Episodic Notes
-   - Atomic Dual-Table Supersede (deactivates BOTH old user_habits AND old vault_items vectors!)
-   - Instant Optimistic KV write (<30ms read-after-write consistency across all LLMs!)
+   4-STAGE SELF-EVOLVING EPISTEMIC MEMORY LIFECYCLE ENGINE (v1.6.0)
    ========================================================================= */
 const HYPOTHETICAL_GATE_RE =
   /^\s*(?:misal(?:nya|kan)?|seandainya|andai\s*kata|umpama(?:nya)?|anggap(?:lah)?|contoh(?:nya)?\s+kalau|kalau\s+misalnya|pura-pura)\b/i;
@@ -859,7 +1390,6 @@ export async function runEpistemicMemoryLifecycle150(
   const u = userStatementOnlyForMemory.trim();
   if (u.length < 9 || u.split(/\s+/).length < 2) return { saved: false, opSummary: [], facts: [] };
 
-  // Stage 1A: Block hypothetical what-if prompts from polluting enduring truth!
   if (HYPOTHETICAL_GATE_RE.test(u)) {
     return { saved: false, opSummary: ["HYPOTHETICAL_SKIPPED"], facts: [] };
   }
@@ -869,7 +1399,6 @@ export async function runEpistemicMemoryLifecycle150(
   const explicitCommit =
     /\b(simpan(?:kan)?|catat(?:kan)?|ingat(?:kan)?|ralat|koreksi|perbarui|sebenarnya|mulai\s+sekarang|ubah\s+jadwal|ganti\s+jadwal|ganti\s+jadi)\b/i.test(u);
 
-  // Fast-path DELETE_LAST (deactivates non-pinned latest entry in BOTH user_habits & vault_items!)
   const isPureDeleteLast =
     /\b(lupakan\s+(?:catatan\s+|ingatan\s+)?(?:yang\s+)?(?:tadi|barusan|terakhir)|hapus\s+(?:catatan|ingatan)\s+(?:tadi|barusan|terakhir))\b/i.test(u) &&
     u.split(/\s+/).length <= 8;
@@ -889,7 +1418,6 @@ export async function runEpistemicMemoryLifecycle150(
     return { saved: true, opSummary: ["DELETE_LAST"], facts: [] };
   }
 
-  // Pure questions never mutate memory
   const isPureQuestion =
     (/\?\s*$/.test(u) ||
       /^(apa|apakah|adakah|bagaimana|gimana|kenapa|mengapa|berapa|jam\s+berapa|kapan|siapa|dimana|tolong\s+jelaskan|berikan|rangkum|tes|coba|bandingkan|hitung|buatkan\s+(?:kode|tabel|grafik|script))\b/i.test(u)) &&
@@ -897,7 +1425,6 @@ export async function runEpistemicMemoryLifecycle150(
     !isDeleteCmd;
   if (isPureQuestion) return { saved: false, opSummary: [], facts: [] };
 
-  // Broad 6-Domain Declarative Signal Detector
   const has6DomainDeclarativeSignal =
     explicitCommit ||
     isDeleteCmd ||
@@ -925,7 +1452,6 @@ export async function runEpistemicMemoryLifecycle150(
   ]);
 
   if (isTransientOneOff) {
-    // Save ONLY as dated episodic vector note without overwriting permanent routine in user_habits!
     const dateIso = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
     const cleanEp = u.replace(PHONE_TOKEN_SCRUB_RE, "").trim();
     const vecStr = await embed1024Str150(env, `Catatan Episodik ${dateIso}. ${cleanEp}`);
@@ -974,7 +1500,7 @@ export async function runEpistemicMemoryLifecycle150(
   let ops: any[] = [];
   if (extractorCand) {
     const sys = [
-      "Kamu adalah Mesin Kurasi, Klasifikasi & Validasi Memori Vektor Otonom v1.5.0.",
+      "Kamu adalah Mesin Kurasi, Klasifikasi & Validasi Memori Vektor Otonom v1.6.0.",
       "1. Ekstrak HANYA fakta deklaratif permanen, jadwal rutin, preferensi, alergi, target, arsitektur proyek, anggaran, atau perintah hapus yang dinyatakan langsung oleh PENGGUNA.",
       "2. KLASIFIKASI 6 DOMAIN WAJIB: GLOBAL (jadwal kerja/rutin/keluarga/umum), BIOLAB (kesehatan/tidur/olahraga/alergi), SYSTEM_ARCH (kode/proyek/server), FINANCE (anggaran/gaji/biaya), CONTENT (kreatif/video), VISUAL_CALIBRATION (tema/UI).",
       "3. PARTIAL_UPDATE CERDAS: Jika fakta topik yang sama sudah ada di EXISTING_HABITS dan pengguna hanya memperbarui sebagian (misal hanya mengubah jam kerja hari Sabtu), gunakan op \"PARTIAL_UPDATE\" dengan \"target_id\" fakta lama dan tulis \"fact_text\" yang MENGGABUNGKAN UTUH bagian yang tetap + bagian baru!",
@@ -985,7 +1511,7 @@ export async function runEpistemicMemoryLifecycle150(
     ].join("\n");
 
     const usr = `EXISTING_HABITS:\n${JSON.stringify(compactExisting)}\n\nPESAN PENGGUNA:\n${u}`;
-    const rawRes = await callOneModel142(extractorCand, sys, usr, 380);
+    const rawRes = await callOneModel142(extractorCand, sys, "", usr, 380, "nexus-memory-curator-v160");
     if (rawRes?.text) {
       const m = rawRes.text.match(/\{[\s\S]*\}/);
       if (m) {
@@ -997,7 +1523,6 @@ export async function runEpistemicMemoryLifecycle150(
     }
   }
 
-  // Deterministic fallback for explicit schedule/commit commands if LLM JSON extraction ever times out
   if (
     ops.length === 0 &&
     /\b(jadwal\s+kerja(?:ku|\s+saya)|jam\s+kerja(?:ku|\s+saya)|(?:simpan|catat|ingat)\s+(?:bahwa|ke\s+memori))\b/i.test(u)
@@ -1019,6 +1544,9 @@ export async function runEpistemicMemoryLifecycle150(
   const savedFacts: string[] = [];
   const opSummary: string[] = [];
   const optimisticBatch: Array<{ topicKey: string; scope: string; fact: string; ts: number }> = [];
+  const hasProbeMarker = isQaProbeText160(u);
+  const probeTagMatch = u.match(/\[QA_[^\]]+\]/i);
+  const probePrefix = hasProbeMarker ? `${probeTagMatch ? probeTagMatch[0] : "[QA_V160]"} ` : "";
 
   for (let i = 0; i < ops.length; i++) {
     const item = ops[i];
@@ -1069,16 +1597,19 @@ export async function runEpistemicMemoryLifecycle150(
 
     if (op !== "ADD" && op !== "PARTIAL_UPDATE") continue;
 
-    // Strip any accidental leading tags from LLM fact_text
-    const rawFact = parseHabitMeta150(String(item?.fact_text || "")).cleanFact;
+    let rawFact = parseHabitMeta150(String(item?.fact_text || "")).cleanFact;
     if (rawFact.length < 8) continue;
+    if (probePrefix && !isQaProbeText160(rawFact)) {
+      rawFact = `${probePrefix}${rawFact}`;
+    }
 
     const topicKey = canonicalizeTopicKey150(String(item?.topic_key || ""), rawFact);
     const scope = normalizeScope150(item?.domain_scope, rawFact);
-    const title = String(item?.title || `Memori Global: ${topicKey}`).replace(PHONE_TOKEN_SCRUB_RE, "").trim().slice(0, 140);
+    const baseTitle = String(item?.title || `Memori Global: ${topicKey}`).replace(PHONE_TOKEN_SCRUB_RE, "").trim().slice(0, 125);
+    const title = probePrefix && !isQaProbeText160(baseTitle) ? `${probePrefix}${baseTitle}` : baseTitle;
 
-    // Locate all prior rows on the SAME canonical topicKey (even if old tag had a synonym!)
     const matchingOldHabits = existingHabits.filter((oldH) => {
+      if (hasProbeMarker && !isQaProbeText160(oldH.rule_statement)) return false;
       if (item?.target_id && String(oldH.id) === String(item.target_id)) return true;
       const m = parseHabitMeta150(oldH.rule_statement);
       if (!m.topicKey) return false;
@@ -1089,7 +1620,6 @@ export async function runEpistemicMemoryLifecycle150(
     const highestOldConf = matchingOldHabits.reduce((mx, h) => Math.max(mx, Number(h.confidence) || 0.9), 0);
     const maxOldVersion = matchingOldHabits.reduce((mx, h) => Math.max(mx, parseHabitMeta150(h.rule_statement).version), 0);
 
-    // Anti-Regression Guard: low-confidence voice STT cannot overwrite corroborated/pinned facts without explicit correction verb!
     if (matchingOldHabits.length > 0 && sourceType === "voice" && !explicitCommit && (anyOldPinned || highestOldConf >= 0.96)) {
       continue;
     }
@@ -1100,9 +1630,8 @@ export async function runEpistemicMemoryLifecycle150(
     const nextVersion = maxOldVersion > 0 ? maxOldVersion + 1 : 1;
     const baseConf = sourceType === "voice" ? 0.88 : 0.95;
     const nextConf = anyOldPinned ? 1.0 : Math.min(0.99, Math.max(baseConf, highestOldConf) + (maxOldVersion > 0 ? 0.02 : 0));
-    const preservePin = anyOldPinned || rawPrompt.includes("[PINNED]");
+    const preservePin = !hasProbeMarker && (anyOldPinned || rawPrompt.includes("[PINNED]"));
 
-    // Deactivate superseded user_habits rows
     for (const oldH of matchingOldHabits) {
       await sbUpdate142(env, "user_habits", `id=eq.${oldH.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
     }
@@ -1116,7 +1645,6 @@ export async function runEpistemicMemoryLifecycle150(
       updated_at: new Date().toISOString(),
     }).catch(() => {});
 
-    // Embed 1024-d bge-m3 & ATOMICALLY SUPERSEDE old vault_items vectors on the same topicKey!
     const vecStr = await embed1024Str150(env, `[${scope}] ${title}. ${rawFact}`);
     let newVaultId: string | null = null;
     if (vecStr) {
@@ -1139,7 +1667,7 @@ export async function runEpistemicMemoryLifecycle150(
           },
           deliverable_manifest: [],
           r2_source_key: null,
-          content_hash: await sha256Hex142(`SOV150:${topicKey}:v${nextVersion}:${rawFact}`),
+          content_hash: await sha256Hex142(`SOV160:${topicKey}:v${nextVersion}:${rawFact}`),
           is_active: true,
           embedding_version: "bge-m3-v1",
           embedding: vecStr,
@@ -1149,9 +1677,9 @@ export async function runEpistemicMemoryLifecycle150(
       newVaultId = insV?.[0]?.id || null;
     }
 
-    // Deactivate old vectors on the same canonical topic_key so pgvector NEVER returns ghost schedules!
     for (const oldV of existingVaultNotes) {
       if (newVaultId && oldV.id === newVaultId) continue;
+      if (hasProbeMarker && !isQaProbeText160(oldV.distilled_summary) && !isQaProbeText160(oldV.title)) continue;
       if (String(oldV.distilled_summary || "").includes("[PINNED]") && !explicitCommit) continue;
       const oldVTopicRaw = String(oldV.structured_data?.topic_key || "");
       const oldVCanon = oldVTopicRaw ? canonicalizeTopicKey150(oldVTopicRaw, oldV.distilled_summary || "") : "";
@@ -1165,7 +1693,9 @@ export async function runEpistemicMemoryLifecycle150(
 
     savedFacts.push(rawFact);
     opSummary.push(`${op}:${topicKey}:v${nextVersion}`);
-    optimisticBatch.push({ topicKey, scope, fact: rawFact, ts: Date.now() });
+    if (!hasProbeMarker) {
+      optimisticBatch.push({ topicKey, scope, fact: rawFact, ts: Date.now() });
+    }
   }
 
   if (optimisticBatch.length > 0) {
@@ -1181,8 +1711,66 @@ export async function runEpistemicMemoryLifecycle150(
 }
 
 /* =========================================================================
-   AUTONOMOUS VAULT COMPACTOR, DEDUPLICATOR & MULTI-MODEL CONSTITUTION SYNC
+   MULTI-TAG QA PROBE CLEANER & AUTONOMOUS VAULT COMPACTOR (SRV-FEAT-05)
    ========================================================================= */
+export async function purgeQaProbes160(
+  env: V142Env,
+  customTag?: string | null
+): Promise<{ purged_habits: number; purged_vectors: number; purged_r2_objects: number; total_purged: number }> {
+  const custom = customTag ? String(customTag).trim() : "";
+  const matchesTag = (text: string | null | undefined) => {
+    const s = String(text || "");
+    if (!s) return false;
+    if (isQaProbeText160(s)) return true;
+    return Boolean(custom && s.includes(custom));
+  };
+
+  const [habits, vectors] = await Promise.all([
+    sbSelect142<{ id: string; rule_statement: string }>(env, "user_habits", "select=id,rule_statement&active=eq.true&limit=100").catch(() => []),
+    sbSelect142<{ id: string; title: string; distilled_summary: string; trace_id: string }>(
+      env,
+      "vault_items",
+      "select=id,title,distilled_summary,trace_id&is_active=eq.true&limit=100"
+    ).catch(() => []),
+  ]);
+
+  let purgedHabits = 0;
+  let purgedVectors = 0;
+  let purgedR2 = 0;
+
+  for (const h of habits) {
+    if (matchesTag(h.rule_statement)) {
+      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
+      purgedHabits++;
+    }
+  }
+
+  for (const v of vectors) {
+    if (matchesTag(v.title) || matchesTag(v.distilled_summary) || matchesTag(v.trace_id)) {
+      await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
+      purgedVectors++;
+    }
+  }
+
+  try {
+    const listed = await env.VAULT_R2.list({ prefix: "uploads/", limit: 100 });
+    for (const obj of listed.objects || []) {
+      if (/(?:qa_v1[0-9]{2}|qa_probe|qa_e2e)/i.test(obj.key)) {
+        await env.VAULT_R2.delete(obj.key).catch(() => {});
+        purgedR2++;
+      }
+    }
+  } catch {}
+
+  await env.NEXUS_KV.delete("OPTIMISTIC_RECENT_FACTS_V15").catch(() => {});
+  return {
+    purged_habits: purgedHabits,
+    purged_vectors: purgedVectors,
+    purged_r2_objects: purgedR2,
+    total_purged: purgedHabits + purgedVectors + purgedR2,
+  };
+}
+
 function tokenJaccard150(a: string, b: string): number {
   const tok = (s: string) =>
     new Set(
@@ -1227,7 +1815,7 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
 
   for (const h of habits) {
     const raw = String(h.rule_statement || "");
-    if (/deep_layers|logger|6\+1 blok|\blipatan\b|\[QA_V150\]/i.test(raw)) {
+    if (/deep_layers|logger|6\+1 blok|\blipatan\b/i.test(raw) || isQaProbeText160(raw)) {
       await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: nowIso }).catch(() => {});
       sterilized++;
       continue;
@@ -1244,7 +1832,6 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
       dedupHabits++;
       continue;
     }
-    // Scrub any legacy phone brand token in-place if present
     if (PHONE_TOKEN_SCRUB_RE.test(raw)) {
       const cleanedRaw = raw.replace(PHONE_TOKEN_SCRUB_RE, "").replace(/\s{2,}/g, " ").trim();
       await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { rule_statement: cleanedRaw, updated_at: nowIso }).catch(() => {});
@@ -1257,7 +1844,7 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
   const keptVecSummaries: string[] = [];
   for (const v of vectors) {
     const sum = String(v.distilled_summary || "");
-    if (/BioLab WSS|\[QA_V150\]/i.test(v.title || "") || /deep_layers|\[QA_V150\]/i.test(sum)) {
+    if (/BioLab WSS/i.test(v.title || "") || /deep_layers/i.test(sum) || isQaProbeText160(v.title) || isQaProbeText160(sum)) {
       await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
       dedupVectors++;
       continue;
@@ -1276,10 +1863,9 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
     keptVecSummaries.push(sum);
   }
 
-  // Sync CORE_DNA across Supabase & KV so /v1/nexus-stream Council models ALSO obey v1.5.0 Global Vector Constitution!
   await Promise.allSettled([
-    env.NEXUS_KV.put("CORE_DNA", JSON.stringify({ id: 1, dna_markdown: CLEAN_DNA_142, version: 15, updated_at: nowIso })),
-    sbUpdate142(env, "core_dna_capsule", "id=eq.1", { dna_markdown: CLEAN_DNA_142, updated_at: nowIso }),
+    env.NEXUS_KV.put("CORE_DNA", JSON.stringify({ id: 1, dna_markdown: CLEAN_DNA_142, version: 16, updated_at: nowIso })),
+    sbUpdate142(env, "core_dna_capsule", "id=eq.1", { dna_markdown: CLEAN_DNA_142, version: 16, updated_at: nowIso }),
   ]);
   clearRosterCache142();
 
@@ -1292,19 +1878,17 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
   };
 }
 
-/* Synthesizes optional structured visual_blocks[] for dynamic cards/charts (ignored harmlessly by v1.0.0 APK, rendered natively by v1.1 APK!) */
-function synthesizeVisualBlocks150(answer: string): SynapseVisualBlock150[] {
+export function synthesizeVisualBlocks150(answer: string): SynapseVisualBlock150[] {
   const blocks: SynapseVisualBlock150[] = [];
-  // Detect Markdown tables in answer -> expose structured COMPARISON_TABLE block
   const lines = (answer || "").split(/\r?\n/);
   for (let i = 0; i < lines.length - 2; i++) {
-    if (/^\s*\|.+\|\s*$/.test(lines[i]) && /^\s*\|[\s\-:|]+\|\s*$/.test(lines[i + 1])) {
+    if (/^\s*\|.+\|\s*$/.test(lines[i]!) && /^\s*\|[\s\-:|]+\|\s*$/.test(lines[i + 1]!)) {
       const splitRow = (r: string) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.replace(/\*\*/g, "").trim());
-      const headers = splitRow(lines[i]);
+      const headers = splitRow(lines[i]!);
       const rows: string[][] = [];
       let j = i + 2;
-      while (j < lines.length && /^\s*\|.+\|\s*$/.test(lines[j])) {
-        rows.push(splitRow(lines[j]));
+      while (j < lines.length && /^\s*\|.+\|\s*$/.test(lines[j]!)) {
+        rows.push(splitRow(lines[j]!));
         j++;
       }
       if (headers.length >= 2 && rows.length >= 1) {
@@ -1322,6 +1906,7 @@ export async function recordWorkingTurnKv150(
   assistantText: string,
   usedModel: string
 ): Promise<void> {
+  if (isQaProbeText160(userText)) return;
   try {
     const primaryModel = usedModel.split("+")[0]?.trim() || usedModel;
     const prevRaw = await env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15");
@@ -1339,6 +1924,66 @@ export async function recordWorkingTurnKv150(
   } catch {}
 }
 
+function assembleCacheAlignedPrompts160(params: {
+  prompt: string;
+  isHealthSurface: boolean;
+  effectivePrivate: boolean;
+  staticMemoryText: string;
+  dynamicMemoryText: string;
+  bioText: string;
+  extraContext?: string | null;
+  history?: Array<{ role: string; content: string }>;
+}): {
+  staticConstitutionBlock: string;
+  semiStaticMemoryBioBlock: string;
+  dynamicUserTurn: string;
+  cacheKeySlug: string;
+} {
+  const staticConstitutionBlock = params.isHealthSurface ? GAYUH_HEALTH_SYSTEM_150 : NEXUS_EXPLORATORY_SYSTEM_150;
+  const cacheKeySlug = params.isHealthSurface
+    ? params.effectivePrivate
+      ? "gayuh-health-priv-v160"
+      : "gayuh-health-pub-v160"
+    : params.effectivePrivate
+    ? "nexus-synapse-priv-v160"
+    : "nexus-synapse-pub-v160";
+
+  const semiStaticMemoryBioBlock = !params.effectivePrivate
+    ? ""
+    : [
+        params.staticMemoryText
+          ? `[MEMORI VEKTOR GLOBAL TERVALIDASI (BERLAKU LINTAS SEMUA MODEL, THREAD & APLIKASI)]:\n${params.staticMemoryText}`
+          : "",
+        params.bioText ? `[DATA FISIOLOGI GAYUH HEALTH HARIAN & LONGITUDINAL]:\n${params.bioText}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+  const hasClientHistory = Array.isArray(params.history) && params.history.length > 0;
+  const histLines =
+    params.effectivePrivate && hasClientHistory
+      ? "Riwayat Percakapan Sesi Ini:\n" +
+        params.history!
+          .slice(-6)
+          .map((h) => `${h.role === "assistant" ? "Asisten" : "Gayuh"}: ${cleanOutput142(h.content, false)}`)
+          .join("\n")
+      : "";
+
+  const dynamicParts = [
+    params.effectivePrivate && params.dynamicMemoryText ? params.dynamicMemoryText : "",
+    params.extraContext ? `[KONTEKS TAMBAHAN GILIRAN INI]:\n${params.extraContext}` : "",
+    histLines,
+    params.prompt,
+  ].filter(Boolean);
+
+  return {
+    staticConstitutionBlock,
+    semiStaticMemoryBioBlock,
+    dynamicUserTurn: dynamicParts.join("\n\n"),
+    cacheKeySlug,
+  };
+}
+
 export async function runChatTurn150(
   env: V142Env,
   params: {
@@ -1347,6 +1992,7 @@ export async function runChatTurn150(
     surface?: string | null;
     source?: "voice" | "text";
     extraContext?: string | null;
+    r2Key?: string | null;
     history?: Array<{ role: string; content: string }>;
   }
 ) {
@@ -1360,17 +2006,28 @@ export async function runChatTurn150(
   const isIncognito = s === "incognito_zero_pii";
   const hasClientHistory = Array.isArray(params.history) && params.history.length > 0;
 
-  const prelimPrivate = isPrivateQuery150(params.prompt, params.history) && !isIncognito;
+  const attachmentPromise = resolveR2Attachment160(env.VAULT_R2, {
+    r2Key: params.r2Key,
+    extraContext: params.extraContext,
+    prompt: params.prompt,
+  }).catch(() => null);
+
+  const prelimPrivate = (Boolean(params.r2Key) || isPrivateQuery150(params.prompt, params.history)) && !isIncognito;
   const needBio = prelimPrivate && (isHealthSurface || BIO_TOPIC_RE.test(params.prompt));
 
-  const ctx = await loadContext150(env, params.prompt, prelimPrivate, needBio, hasClientHistory);
+  const [ctx, r2Attachment] = await Promise.all([
+    loadContext150(env, params.prompt, prelimPrivate, needBio, hasClientHistory),
+    attachmentPromise,
+  ]);
+
   const route = routeModel150(
     params.prompt,
     params.preferredModel,
     params.source,
     params.history,
     ctx.lastStickyModel,
-    ctx.lastStickyAgeMs
+    ctx.lastStickyAgeMs,
+    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf"))
   );
   const effectivePrivate = route.isPrivate && !isIncognito;
 
@@ -1383,35 +2040,42 @@ export async function runChatTurn150(
     if (!ordered.some((o) => o.model_id === c.model_id)) ordered.push(c);
   }
 
-  const sysPrompt = isHealthSurface ? GAYUH_HEALTH_SYSTEM_150 : NEXUS_EXPLORATORY_SYSTEM_150;
-  const histLines =
-    effectivePrivate && hasClientHistory
-      ? "Riwayat Percakapan Sesi Ini:\n" +
-        params.history!
-          .slice(-6)
-          .map((h) => `${h.role === "assistant" ? "Asisten" : "Gayuh"}: ${cleanOutput142(h.content, false)}`)
-          .join("\n")
-      : "";
+  const { staticConstitutionBlock, semiStaticMemoryBioBlock, dynamicUserTurn, cacheKeySlug } =
+    assembleCacheAlignedPrompts160({
+      prompt: params.prompt,
+      isHealthSurface,
+      effectivePrivate,
+      staticMemoryText: ctx.staticMemoryText,
+      dynamicMemoryText: ctx.dynamicMemoryText,
+      bioText: ctx.bioText,
+      extraContext: params.extraContext,
+      history: params.history,
+    });
 
-  const footer = !effectivePrivate
-    ? "Jawab langsung inti pertanyaan secara jernih memakai sapaan 'kamu' TANPA label '(Di luar pustaka proyek)', TANPA sebut merek/tipe HP, dan TANPA JSON internal."
-    : [
-        "Jawab tajam, terstruktur rapi, dan hangat memakai sapaan 'kamu'. INGAT: seluruh fakta & jadwal Gayuh tersimpan di Memori Vektor Global lintas-percakapan & lintas-aplikasi (JANGAN PERNAH menulis 'untuk percakapan ini saja'), TANPA sebut merek/tipe HP, TANPA label '(Di luar pustaka proyek)', dan TANPA JSON internal.",
-        ctx.memoryText ? `[MEMORI VEKTOR GLOBAL TERVALIDASI (BERLAKU LINTAS SEMUA MODEL, THREAD & APLIKASI)]:\n${ctx.memoryText}` : "",
-        ctx.bioText ? `[DATA FISIOLOGI GAYUH HEALTH TERBARU]:\n${ctx.bioText}` : "",
-        params.extraContext ? `[KONTEKS TAMBAHAN]: ${params.extraContext}` : "",
-        histLines,
-      ].filter(Boolean).join("\n\n");
-
-  const fullUserPrompt = `${params.prompt}\n\n---\n${footer}`;
   const maxOut = params.source === "voice" ? 380 : isHealthSurface ? 980 : 1450;
 
   let res: { text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null = null;
 
   if (route.tier === "TIER_1_5_MICRO_COUNCIL" && route.secondaryId && byId.has(route.primaryId) && byId.has(route.secondaryId)) {
     const [r1, r2] = await Promise.all([
-      callOneModel142(byId.get(route.primaryId)!, sysPrompt, fullUserPrompt, 760),
-      callOneModel142(byId.get(route.secondaryId)!, sysPrompt, `${fullUserPrompt}\n\n[PERSPEKTIF KUANTITATIF]: Berikan 3 poin verifikasi angka/trade-off ringkas (<100 kata).`, 340),
+      callOneModel142(
+        byId.get(route.primaryId)!,
+        staticConstitutionBlock,
+        semiStaticMemoryBioBlock,
+        dynamicUserTurn,
+        760,
+        cacheKeySlug,
+        r2Attachment
+      ),
+      callOneModel142(
+        byId.get(route.secondaryId)!,
+        staticConstitutionBlock,
+        semiStaticMemoryBioBlock,
+        `${dynamicUserTurn}\n\n[PERSPEKTIF KUANTITATIF]: Berikan 3 poin verifikasi angka/trade-off ringkas (<100 kata).`,
+        340,
+        cacheKeySlug,
+        r2Attachment
+      ),
     ]);
     if (r1 && r2) {
       res = {
@@ -1428,14 +2092,29 @@ export async function runChatTurn150(
 
   if (!res) {
     for (const cand of ordered) {
-      res = await callOneModel142(cand, sysPrompt, fullUserPrompt, maxOut);
+      res = await callOneModel142(
+        cand,
+        staticConstitutionBlock,
+        semiStaticMemoryBioBlock,
+        dynamicUserTurn,
+        maxOut,
+        cacheKeySlug,
+        r2Attachment
+      );
       if (res) break;
     }
   }
 
   if (!res) {
+    const fallbackPrompt =
+      r2Attachment?.extractedText
+        ? `[LAMPIRAN R2 (${r2Attachment.r2Key})]:\n${r2Attachment.extractedText}\n\n${dynamicUserTurn}`
+        : dynamicUserTurn;
     const w: any = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-      messages: [{ role: "system", content: sysPrompt }, { role: "user", content: fullUserPrompt }],
+      messages: [
+        { role: "system", content: `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`.trim() },
+        { role: "user", content: fallbackPrompt },
+      ],
       max_tokens: maxOut,
       temperature: 0.4,
     });
@@ -1448,6 +2127,8 @@ export async function runChatTurn150(
     };
   }
 
+  await recordWalletTelemetry160(env, res.usedModelId, res.promptTokens, res.cachedTokens, res.completionTokens);
+
   const allowCode = userAskedCode142(params.prompt);
   const clean = cleanOutput142(res.text, allowCode);
   const tts = clean.replace(/`{3,}[\s\S]*?`{3,}/g, " ").replace(/[#*_`>~|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
@@ -1456,7 +2137,7 @@ export async function runChatTurn150(
 
   return {
     ok: true,
-    version: "1.5.0",
+    version: "1.6.0",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
@@ -1464,9 +2145,446 @@ export async function runChatTurn150(
     lead_model: res.usedModelId,
     routed_tier: route.tier,
     zero_pii_firewall: !effectivePrivate,
+    r2_attachment_used: r2Attachment
+      ? { r2_key: r2Attachment.r2Key, kind: r2Attachment.kind, mime_type: r2Attachment.mimeType, size_bytes: r2Attachment.sizeBytes }
+      : null,
     prompt_tokens: res.promptTokens,
     cached_tokens: res.cachedTokens,
     completion_tokens: res.completionTokens,
+    latency_ms: latencyMs,
+  };
+}
+
+/* =========================================================================
+   TRUE UPSTREAM SSE STREAMING ENGINE FOR WSS /v1/biolab-live & /v1/chat-stream
+   (SRV-BUG-04 & SRV-FEAT-02: stream:true, incremental TOKEN_DELTA, <650ms
+   TTS_SENTENCE boundary detector, and instant AbortSignal BARGE_IN!)
+   ========================================================================= */
+function sanitizeSpeechSentence160(s: string): string {
+  return s
+    .replace(/`{3,}[\s\S]*?`{3,}/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[#*_`>~|]/g, " ")
+    .replace(PHONE_TOKEN_SCRUB_RE, "")
+    .replace(OUTSIDE_LIB_SCRUB_RE, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function popCompletedSentences160(buffer: string, emittedCount: number): { sentences: string[]; remainder: string } {
+  const sentences: string[] = [];
+  let rem = buffer;
+  while (rem.length > 0) {
+    // First clause fast-TTS rule: emit first clause >= 45 chars at sentence end OR colon/semicolon/newline for <650ms voice TTFB
+    const re =
+      emittedCount + sentences.length === 0
+        ? /^([\s\S]{24,}?(?:[.!?](?=\s|$)|[:;\n](?=\s)))([\s\S]*)$/
+        : /^([\s\S]{18,}?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)$/;
+    const m = rem.match(re);
+    if (!m) break;
+    const candidate = sanitizeSpeechSentence160(m[1]!);
+    rem = m[2]!;
+    if (candidate.length >= 6) {
+      sentences.push(candidate);
+    }
+  }
+  return { sentences, remainder: rem };
+}
+
+async function streamFromSingleCandidate160(
+  cand: RuntimeCandidate,
+  staticConstitutionBlock: string,
+  semiStaticMemoryBioBlock: string,
+  userPrompt: string,
+  maxTokens: number,
+  cacheKeySlug: string,
+  attachment: R2Attachment160 | null,
+  signal: AbortSignal | undefined,
+  onChunk: (deltaText: string) => void
+): Promise<{ text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null> {
+  if (cand.provider === "claude") {
+    const systemBlocks: Array<Record<string, unknown>> = [
+      { type: "text", text: staticConstitutionBlock, cache_control: { type: "ephemeral" } },
+    ];
+    if (semiStaticMemoryBioBlock.trim()) {
+      systemBlocks.push({ type: "text", text: semiStaticMemoryBioBlock, cache_control: { type: "ephemeral" } });
+    }
+    const resp = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": cand.api_key,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: cand.model_id,
+        max_tokens: maxTokens,
+        stream: true,
+        output_config: { effort: cand.model_id.includes("haiku") ? "low" : "medium" },
+        system: systemBlocks,
+        messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
+      }),
+      signal,
+    });
+    if (!resp.ok || !resp.body) return null;
+
+    const reader = resp.body.getReader();
+    let sseBuf = "";
+    let fullText = "";
+    let inputTok = 0;
+    let cacheCreateTok = 0;
+    let cacheReadTok = 0;
+    let outputTok = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += dec.decode(value, { stream: true });
+      let nlIdx: number;
+      while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
+        const line = sseBuf.slice(0, nlIdx).trim();
+        sseBuf = sseBuf.slice(nlIdx + 1);
+        if (!line.startsWith("data:")) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+        try {
+          const evt = JSON.parse(jsonStr);
+          if (evt.type === "message_start" && evt.message?.usage) {
+            inputTok += evt.message.usage.input_tokens || 0;
+            cacheCreateTok += evt.message.usage.cache_creation_input_tokens || 0;
+            cacheReadTok += evt.message.usage.cache_read_input_tokens || 0;
+          } else if (evt.type === "content_block_delta" && typeof evt.delta?.text === "string") {
+            const dTxt = evt.delta.text;
+            if (dTxt) {
+              fullText += dTxt;
+              onChunk(dTxt);
+            }
+          } else if (evt.type === "message_delta" && evt.usage) {
+            outputTok = evt.usage.output_tokens || outputTok;
+          }
+        } catch {}
+      }
+    }
+    if (!fullText.trim()) return null;
+    return {
+      text: fullText,
+      usedModelId: cand.model_id,
+      promptTokens: inputTok + cacheCreateTok + cacheReadTok || 300,
+      cachedTokens: cacheReadTok,
+      completionTokens: outputTok || Math.max(20, Math.round(fullText.length / 4)),
+    };
+  }
+
+  if (cand.provider === "openai") {
+    const isSol = cand.model_id.includes("6.2");
+    const combinedLeadingSystem = semiStaticMemoryBioBlock.trim()
+      ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
+      : staticConstitutionBlock;
+    const payload: Record<string, unknown> = {
+      model: cand.model_id,
+      prompt_cache_key: cacheKeySlug,
+      reasoning_effort: isSol ? "low" : "none",
+      max_completion_tokens: maxTokens,
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: [
+        { role: "system", content: combinedLeadingSystem },
+        { role: "user", content: buildProviderUserContent160("openai", userPrompt, attachment) },
+      ],
+    };
+    if (!isSol) payload.temperature = 0.52;
+    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cand.api_key}` },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!resp.ok || !resp.body) return null;
+
+    const reader = resp.body.getReader();
+    let sseBuf = "";
+    let fullText = "";
+    let pTok = 0;
+    let cTok = 0;
+    let oTok = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += dec.decode(value, { stream: true });
+      let nlIdx: number;
+      while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
+        const line = sseBuf.slice(0, nlIdx).trim();
+        sseBuf = sseBuf.slice(nlIdx + 1);
+        if (!line.startsWith("data:")) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+        try {
+          const evt = JSON.parse(jsonStr);
+          const dTxt = evt?.choices?.[0]?.delta?.content;
+          if (typeof dTxt === "string" && dTxt.length > 0) {
+            fullText += dTxt;
+            onChunk(dTxt);
+          }
+          if (evt?.usage) {
+            pTok = evt.usage.prompt_tokens || pTok;
+            cTok = evt.usage.prompt_tokens_details?.cached_tokens || cTok;
+            oTok = evt.usage.completion_tokens || oTok;
+          }
+        } catch {}
+      }
+    }
+    if (!fullText.trim()) return null;
+    return {
+      text: fullText,
+      usedModelId: cand.model_id,
+      promptTokens: pTok || 300,
+      cachedTokens: cTok,
+      completionTokens: oTok || Math.max(20, Math.round(fullText.length / 4)),
+    };
+  }
+
+  if (cand.provider === "gemini") {
+    const combinedSys = semiStaticMemoryBioBlock.trim()
+      ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
+      : staticConstitutionBlock;
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cand.model_id)}:streamGenerateContent?alt=sse`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": cand.api_key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: combinedSys }] },
+          contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
+          generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
+        }),
+        signal,
+      }
+    );
+    if (!resp.ok || !resp.body) return null;
+
+    const reader = resp.body.getReader();
+    let sseBuf = "";
+    let fullText = "";
+    let pTok = 0;
+    let cTok = 0;
+    let oTok = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += dec.decode(value, { stream: true });
+      let nlIdx: number;
+      while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
+        const line = sseBuf.slice(0, nlIdx).trim();
+        sseBuf = sseBuf.slice(nlIdx + 1);
+        if (!line.startsWith("data:")) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+        try {
+          const evt = JSON.parse(jsonStr);
+          const chunkTxt = evt?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
+          if (chunkTxt) {
+            fullText += chunkTxt;
+            onChunk(chunkTxt);
+          }
+          if (evt?.usageMetadata) {
+            pTok = evt.usageMetadata.promptTokenCount || pTok;
+            cTok = evt.usageMetadata.cachedContentTokenCount || cTok;
+            oTok = evt.usageMetadata.candidatesTokenCount || oTok;
+          }
+        } catch {}
+      }
+    }
+    if (!fullText.trim()) return null;
+    return {
+      text: fullText,
+      usedModelId: cand.model_id,
+      promptTokens: pTok || 200,
+      cachedTokens: cTok,
+      completionTokens: oTok || Math.max(20, Math.round(fullText.length / 4)),
+    };
+  }
+
+  return null;
+}
+
+export async function streamChatTurn160(
+  env: V142Env,
+  params: {
+    prompt: string;
+    preferredModel?: string | null;
+    surface?: string | null;
+    source?: "voice" | "text";
+    extraContext?: string | null;
+    r2Key?: string | null;
+    history?: Array<{ role: string; content: string }>;
+    signal?: AbortSignal;
+    onTokenDelta?: (delta: string, cleanSnapshot: string, ttfbMs: number) => void;
+    onTtsSentence?: (sentence: string, index: number, isFinal: boolean, ttfbMs: number) => void;
+  }
+) {
+  const t0 = Date.now();
+  const s = String(params.surface || "").toLowerCase();
+  const isHealthSurface =
+    s === "gayuh_health" ||
+    s === "biolab" ||
+    s === "android_home_wawasan" ||
+    String(params.extraContext || "").toLowerCase().includes("gayuh health");
+  const isIncognito = s === "incognito_zero_pii";
+  const hasClientHistory = Array.isArray(params.history) && params.history.length > 0;
+
+  const [ctx, r2Attachment] = await Promise.all([
+    loadContext150(
+      env,
+      params.prompt,
+      (Boolean(params.r2Key) || isPrivateQuery150(params.prompt, params.history)) && !isIncognito,
+      ((Boolean(params.r2Key) || isPrivateQuery150(params.prompt, params.history)) && !isIncognito) &&
+        (isHealthSurface || BIO_TOPIC_RE.test(params.prompt)),
+      hasClientHistory
+    ),
+    resolveR2Attachment160(env.VAULT_R2, {
+      r2Key: params.r2Key,
+      extraContext: params.extraContext,
+      prompt: params.prompt,
+    }).catch(() => null),
+  ]);
+
+  const route = routeModel150(
+    params.prompt,
+    params.preferredModel,
+    params.source,
+    params.history,
+    ctx.lastStickyModel,
+    ctx.lastStickyAgeMs,
+    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf"))
+  );
+  const effectivePrivate = route.isPrivate && !isIncognito;
+
+  const byId = new Map(ctx.candidates.map((c) => [c.model_id, c]));
+  const ordered: RuntimeCandidate[] = [];
+  const pCand = byId.get(route.primaryId);
+  if (pCand) ordered.push(pCand);
+  for (const c of ctx.candidates) {
+    if (effectivePrivate && c.provider === "gemini") continue;
+    if (!ordered.some((o) => o.model_id === c.model_id)) ordered.push(c);
+  }
+
+  const { staticConstitutionBlock, semiStaticMemoryBioBlock, dynamicUserTurn, cacheKeySlug } =
+    assembleCacheAlignedPrompts160({
+      prompt: params.prompt,
+      isHealthSurface,
+      effectivePrivate,
+      staticMemoryText: ctx.staticMemoryText,
+      dynamicMemoryText: ctx.dynamicMemoryText,
+      bioText: ctx.bioText,
+      extraContext: params.extraContext,
+      history: params.history,
+    });
+
+  const allowCode = userAskedCode142(params.prompt);
+  const maxOut = params.source === "voice" ? 380 : isHealthSurface ? 980 : 1450;
+
+  let ttfbMs = 0;
+  let runningRaw = "";
+  let sentenceBuf = "";
+  let sentenceIdx = 0;
+
+  const handleChunk = (delta: string) => {
+    if (!ttfbMs) ttfbMs = Date.now() - t0;
+    runningRaw += delta;
+    const snapClean = cleanOutput142(runningRaw, allowCode);
+    params.onTokenDelta?.(delta, snapClean, ttfbMs);
+
+    sentenceBuf += delta;
+    const popped = popCompletedSentences160(sentenceBuf, sentenceIdx);
+    sentenceBuf = popped.remainder;
+    for (const sent of popped.sentences) {
+      params.onTtsSentence?.(sent, sentenceIdx++, false, ttfbMs);
+    }
+  };
+
+  let res: { text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null = null;
+
+  for (const cand of ordered) {
+    if (params.signal?.aborted) {
+      throw new Error("BARGE_IN_ABORTED");
+    }
+    try {
+      runningRaw = "";
+      sentenceBuf = "";
+      res = await streamFromSingleCandidate160(
+        cand,
+        staticConstitutionBlock,
+        semiStaticMemoryBioBlock,
+        dynamicUserTurn,
+        maxOut,
+        cacheKeySlug,
+        r2Attachment,
+        params.signal,
+        handleChunk
+      );
+      if (res) break;
+    } catch (err: any) {
+      if (params.signal?.aborted || err?.name === "AbortError") {
+        throw new Error("BARGE_IN_ABORTED");
+      }
+      // If provider failed before emitting any tokens, seamlessly try next candidate
+      if (runningRaw.length > 0) break;
+    }
+  }
+
+  if (!res) {
+    if (params.signal?.aborted) throw new Error("BARGE_IN_ABORTED");
+    const fallbackOut = await runChatTurn150(env, {
+      prompt: params.prompt,
+      preferredModel: params.preferredModel,
+      surface: params.surface,
+      source: params.source,
+      extraContext: params.extraContext,
+      r2Key: params.r2Key,
+      history: params.history,
+    });
+    if (!ttfbMs) ttfbMs = Date.now() - t0;
+    params.onTokenDelta?.(fallbackOut.answer, fallbackOut.answer, ttfbMs);
+    if (fallbackOut.tts_summary) {
+      params.onTtsSentence?.(fallbackOut.tts_summary, 0, true, ttfbMs);
+    }
+    return { ...fallbackOut, ttfb_ms: ttfbMs };
+  }
+
+  const tailSentence = sanitizeSpeechSentence160(sentenceBuf);
+  if (tailSentence.length >= 2) {
+    params.onTtsSentence?.(tailSentence, sentenceIdx++, true, ttfbMs || Date.now() - t0);
+  } else if (sentenceIdx === 0) {
+    const fallbackSpeech = sanitizeSpeechSentence160(res.text).slice(0, 320);
+    if (fallbackSpeech) params.onTtsSentence?.(fallbackSpeech, 0, true, ttfbMs || Date.now() - t0);
+  }
+
+  await recordWalletTelemetry160(env, res.usedModelId, res.promptTokens, res.cachedTokens, res.completionTokens);
+
+  const clean = cleanOutput142(res.text, allowCode);
+  const tts = clean.replace(/`{3,}[\s\S]*?`{3,}/g, " ").replace(/[#*_`>~|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
+  const visualBlocks = synthesizeVisualBlocks150(clean);
+  const latencyMs = Date.now() - t0;
+
+  return {
+    ok: true,
+    version: "1.6.0",
+    surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
+    answer: clean,
+    tts_summary: tts,
+    visual_blocks: visualBlocks,
+    lead_model: res.usedModelId,
+    routed_tier: route.tier,
+    zero_pii_firewall: !effectivePrivate,
+    r2_attachment_used: r2Attachment
+      ? { r2_key: r2Attachment.r2Key, kind: r2Attachment.kind, mime_type: r2Attachment.mimeType, size_bytes: r2Attachment.sizeBytes }
+      : null,
+    prompt_tokens: res.promptTokens,
+    cached_tokens: res.cachedTokens,
+    completion_tokens: res.completionTokens,
+    ttfb_ms: ttfbMs || latencyMs,
     latency_ms: latencyMs,
   };
 }

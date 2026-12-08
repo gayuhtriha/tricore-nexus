@@ -1,17 +1,40 @@
 import { computeEmbedding1024, vectorToPgString } from "../functions/lib/cognitive";
 import { encryptVaultSecret, sha256Hex, timingSafeEqualStr, verifyNexusHmac } from "../functions/lib/crypto";
+import {
+  backfillBiolabHistoryFromR2_160,
+  consolidateAndValidateVault150,
+  purgeQaProbes160,
+} from "../functions/lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert, sbSelect, sbUpdate } from "../functions/lib/supabase";
 import type { Env } from "../functions/lib/types";
 
 const BIOLAB_CRONS = new Set(["45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"]);
+const R2_UPLOADS_TTL_MS = 30 * 86_400_000; // 30-day TTL strictly for temporary uploads/*
 
 interface MaintenanceSummary {
   ran_at: string;
+  version: string;
   trigger: string;
   supabase_heartbeat: boolean;
   keys_encrypted: number;
   kv_dna_synced: boolean;
   kv_biolab_synced: boolean;
+  biolab_summary_preserved: boolean;
+  history_backfilled_days: number;
+  vault_compacted: {
+    sterilized_legacy: number;
+    deduplicated_habits: number;
+    deduplicated_vectors: number;
+    remaining_active_habits: number;
+  };
+  qa_probes_purged: number;
+  r2_expired_uploads_deleted: number;
+  proactive_briefing: {
+    mode: "morning" | "evening" | "anomaly" | "steady";
+    anomalies: string[];
+    title: string;
+    push_sent: number;
+  };
   dlq_retried: number;
   dlq_recovered: number;
 }
@@ -23,6 +46,183 @@ interface BiolabDispatchSummary {
   skipped_recent: boolean;
   http_status: number | null;
   detail: string;
+}
+
+async function sendConfiguredPush(
+  env: Env,
+  title: string,
+  bodyText: string,
+  urlTarget = "https://gayuh-biolab.pages.dev"
+): Promise<number> {
+  let sent = 0;
+  try {
+    const rawCfg = await env.NEXUS_KV.get("PUSH_CHANNELS");
+    if (!rawCfg) return 0;
+    const cfg = JSON.parse(rawCfg) as {
+      ntfy_topic?: string;
+      telegram_bot_token?: string;
+      telegram_chat_id?: string;
+      webhook_url?: string;
+    };
+    if (cfg.ntfy_topic) {
+      const topicClean = cfg.ntfy_topic.replace(/[^a-zA-Z0-9_-]/g, "");
+      if (topicClean) {
+        const r = await fetch(`https://ntfy.sh/${topicClean}`, {
+          method: "POST",
+          headers: { Title: title, Click: urlTarget, Tags: "heart_pulse,bell" },
+          body: bodyText,
+        });
+        if (r.ok) sent++;
+      }
+    }
+    if (cfg.telegram_bot_token && cfg.telegram_chat_id) {
+      const r = await fetch(`https://api.telegram.org/bot${cfg.telegram_bot_token}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: cfg.telegram_chat_id,
+          text: `*${title}*\n${bodyText}\n${urlTarget}`,
+          parse_mode: "Markdown",
+        }),
+      });
+      if (r.ok) sent++;
+    }
+    if (cfg.webhook_url && cfg.webhook_url.startsWith("https://")) {
+      const r = await fetch(cfg.webhook_url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, body: bodyText, url: urlTarget, ts: Date.now() }),
+      });
+      if (r.ok) sent++;
+    }
+  } catch {}
+  return sent;
+}
+
+/* SRV-FEAT-04: Proactive Morning/Evening Briefing & Physiology Anomaly Detector */
+async function buildAndPublishProactiveBriefing(
+  env: Env,
+  cronOrTrigger: string,
+  pushIfScheduled = false
+): Promise<{
+  mode: "morning" | "evening" | "anomaly" | "steady";
+  anomalies: string[];
+  title: string;
+  body: string;
+  push_sent: number;
+}> {
+  let snap: Record<string, any> | null = null;
+  let kvState: Record<string, any> | null = null;
+  try {
+    const [snapObj, kvRaw] = await Promise.all([
+      env.VAULT_R2.get("biolab/state/snapshot.json"),
+      env.NEXUS_KV.get("BIOLAB_STATE"),
+    ]);
+    if (snapObj) snap = (await snapObj.json()) as Record<string, any>;
+    if (kvRaw) kvState = JSON.parse(kvRaw);
+  } catch {}
+
+  const kes = snap?.kesiapan || {};
+  const tid = snap?.pelatihTidur || {};
+  const beb = snap?.bebanLatihan || {};
+  const pita = snap?.pitaHrv || {};
+  const over = snap?.detektorOverreaching || {};
+  const sum = kvState?.summary || {};
+
+  const metricDate = String(kvState?.metric_date || snap?.generatedForDate || new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
+  const readiness = Number(kvState?.readiness_index ?? kes?.skor ?? 80);
+  const zona = String(sum?.zona || kes?.zona || (readiness < 55 ? "kuning" : "hijau"));
+  const hrvMs = Number(kvState?.hrv_overnight_ms ?? pita?.hrvMalamTerakhir?.hrvMs ?? 0) || null;
+  const rhrBpm = Number(kvState?.rhr_bpm ?? snap?.atAGlance?.heartRate?.resting ?? 0) || null;
+  const sleepH =
+    typeof sum?.sleep_hours === "number"
+      ? sum.sleep_hours
+      : snap?.atAGlance?.sleepScore?.durationSeconds
+      ? Math.round((Number(snap.atAGlance.sleepScore.durationSeconds) / 3600) * 10) / 10
+      : null;
+  const acwr = Number(kvState?.training_load_acwr ?? beb?.acwr ?? 1.0);
+  const bandLow = Number(pita?.batasBawah || 0) || null;
+
+  const anomalies: string[] = [];
+  if (sleepH !== null && sleepH >= 1.5 && sleepH < 5.0) {
+    anomalies.push(`SLEEP_CLIFF (${sleepH} jam < 5.0 jam)`);
+  }
+  if (readiness < 50) {
+    anomalies.push(`LOW_READINESS (${readiness}/100 · Zona ${zona})`);
+  }
+  if (hrvMs !== null && bandLow !== null && hrvMs < bandLow) {
+    anomalies.push(`HRV_BELOW_PERSONAL_BAND (${hrvMs} ms < ${bandLow} ms)`);
+  }
+  if (acwr > 1.38) {
+    anomalies.push(`HIGH_ACWR_LOAD (${acwr})`);
+  }
+  if (over?.status && /waspada|risiko|tinggi/i.test(String(over.status))) {
+    anomalies.push(`OVERREACHING_ALERT (${over.status})`);
+  }
+
+  const jktHour = new Date(Date.now() + 7 * 3600_000).getUTCHours();
+  const isMorning = cronOrTrigger === "45 0 * * *" || (jktHour >= 5 && jktHour <= 10);
+  const isEvening = cronOrTrigger === "30 16 * * *" || jktHour >= 21 || jktHour <= 1;
+
+  const mode: "morning" | "evening" | "anomaly" | "steady" =
+    isMorning ? "morning" : isEvening ? "evening" : anomalies.length > 0 ? "anomaly" : "steady";
+
+  const targetTidur = tid?.targetTidur || tid?.jamTidurIdeal || "22:15 WIB";
+  const batasKopi = tid?.batasKopi || tid?.cutoffKafein || "14:00 WIB";
+  const arah = kes?.arahAktivitas || sum?.insight_headline || sum?.ai_recommendation || `Kesiapan ${readiness}/100 (Zona ${zona}).`;
+
+  const title =
+    mode === "morning"
+      ? `Brief Pagi Gayuh Health (${metricDate}): Kesiapan ${readiness}/100`
+      : mode === "evening"
+      ? `Brief Malam Gayuh Health (${metricDate}): Target Tidur ${targetTidur}`
+      : anomalies.length > 0
+      ? `Peringatan Fisiologi BioLab (${metricDate}): Kesiapan ${readiness}/100`
+      : `Status Fisiologi BioLab (${metricDate}): Kesiapan ${readiness}/100`;
+
+  const bodyParts = [
+    `${arah}`,
+    hrvMs ? `HRV ${hrvMs} ms${rhrBpm ? ` · RHR ${rhrBpm} bpm` : ""}${sleepH && sleepH >= 1.5 ? ` · Tidur ${sleepH} jam` : ""}.` : "",
+    mode === "morning"
+      ? `Batas akhir kafein hari ini ${batasKopi} (ACWR ${acwr}).`
+      : mode === "evening"
+      ? `Siapkan wind-down menuju target tidur ${targetTidur} untuk memulihkan kesiapan besok.`
+      : "",
+    anomalies.length > 0 ? `Deteksi anomali: ${anomalies.join(", ")}.` : "",
+  ].filter(Boolean);
+
+  const bodyText = bodyParts.join(" ").slice(0, 420);
+
+  const notifPayload = {
+    id: `bio_brief_${Date.now()}`,
+    version: "1.6.0",
+    created_at: new Date().toISOString(),
+    metric_date: metricDate,
+    mode,
+    anomalies,
+    title,
+    body: bodyText,
+    readiness_index: readiness,
+    hrv_ms: hrvMs,
+    rhr_bpm: rhrBpm,
+    sleep_hours: sleepH,
+    acwr,
+    target_tidur: targetTidur,
+    batas_kopi: batasKopi,
+    dashboard_url: "https://gayuh-biolab.pages.dev",
+  };
+
+  await Promise.allSettled([
+    env.NEXUS_KV.put("BIOLAB_LATEST_NOTIFICATION", JSON.stringify(notifPayload)),
+    env.NEXUS_KV.put("BIOLAB_PROACTIVE_BRIEFING_V16", JSON.stringify(notifPayload)),
+  ]);
+
+  let pushSent = 0;
+  if (pushIfScheduled && (isMorning || isEvening || anomalies.length > 0)) {
+    pushSent = await sendConfiguredPush(env, title, bodyText);
+  }
+
+  return { mode, anomalies, title, body: bodyText, push_sent: pushSent };
 }
 
 async function dispatchBiolabSync(
@@ -45,7 +245,6 @@ async function dispatchBiolabSync(
     };
   }
 
-  // Deduplicate if GitHub's native schedule already finished a sync in the last 20 minutes
   if (!force) {
     try {
       const stObj = await env.VAULT_R2.get("biolab/state/sync_status.json");
@@ -54,20 +253,19 @@ async function dispatchBiolabSync(
         if (st.status === "sukses" && st.finishedAt) {
           const finMs = Date.parse(st.finishedAt);
           if (Number.isFinite(finMs) && Date.now() - finMs < 20 * 60_000) {
+            await buildAndPublishProactiveBriefing(env, cronSource, true).catch(() => {});
             return {
               ran_at: new Date().toISOString(),
               cron: cronSource,
               dispatched: false,
               skipped_recent: true,
               http_status: 200,
-              detail: `Dilewati: sinkron baru saja selesai pada ${st.finishedAt}`,
+              detail: `Dilewati: sinkron baru saja selesai pada ${st.finishedAt} (proactive briefing diperbarui)`,
             };
           }
         }
       }
-    } catch {
-      // Proceed with dispatch if R2 check fails
-    }
+    } catch {}
   }
 
   const res = await fetch(
@@ -78,7 +276,7 @@ async function dispatchBiolabSync(
         Authorization: `Bearer ${ghToken}`,
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
-        "User-Agent": "TriCore-Nexus-Precision-Cron/1.0",
+        "User-Agent": "TriCore-Nexus-Precision-Cron/1.6.0",
         "X-GitHub-Api-Version": "2022-11-28",
       },
       body: JSON.stringify({
@@ -96,12 +294,15 @@ async function dispatchBiolabSync(
     ? `Berhasil memicu workflow_dispatch otomatis di ${repo} (HTTP ${res.status})`
     : `Gagal memicu workflow_dispatch (HTTP ${res.status}): ${(await res.text()).slice(0, 140)}`;
 
+  // Generate proactive briefing from current state & refresh anomalies
+  await buildAndPublishProactiveBriefing(env, cronSource, cronSource === "45 0 * * *" || cronSource === "30 16 * * *").catch(() => {});
+
   try {
     await logAuditLedger(env, {
       trace_id: `biocron_${Date.now()}`,
       event_status: ok ? "OK" : "DEGRADED_FALLBACK",
       latency_ms: Date.now() - startedAt,
-      summary: `BioLab Precision Cron (${cronSource}): ${detail}`,
+      summary: `BioLab Precision Cron v1.6.0 (${cronSource}): ${detail}`,
       raw_payload: {
         cron: cronSource,
         dispatched: ok,
@@ -109,9 +310,7 @@ async function dispatchBiolabSync(
       },
       resolved: ok,
     });
-  } catch {
-    // Non-blocking audit log
-  }
+  } catch {}
 
   return {
     ran_at: new Date().toISOString(),
@@ -123,15 +322,33 @@ async function dispatchBiolabSync(
   };
 }
 
+async function collectExpiredR2Uploads(env: Env): Promise<number> {
+  let deleted = 0;
+  try {
+    const cutoffMs = Date.now() - R2_UPLOADS_TTL_MS;
+    const listed = await env.VAULT_R2.list({ prefix: "uploads/", limit: 200 });
+    for (const obj of listed.objects || []) {
+      if (!obj.key.startsWith("uploads/")) continue;
+      if (obj.uploaded && obj.uploaded.getTime() < cutoffMs) {
+        await env.VAULT_R2.delete(obj.key);
+        deleted++;
+      }
+    }
+  } catch {}
+  return deleted;
+}
+
 async function runMaintenanceCycle(env: Env, trigger: string): Promise<MaintenanceSummary> {
   const startedAt = Date.now();
   let keysEncrypted = 0;
   let kvDnaSynced = false;
   let kvBiolabSynced = false;
+  let summaryPreserved = false;
+  let historyBackfilledDays = 0;
   let dlqRetried = 0;
   let dlqRecovered = 0;
 
-  // 1. Auto-encrypt any plain_key_input rows in provider_vault (AES-256-GCM) & wipe plain text
+  // 1. Auto-encrypt any plain_key_input rows in provider_vault & clear expired cooldowns
   const pendingVaultRows = await sbSelect<{
     provider: string;
     plain_key_input: string | null;
@@ -157,7 +374,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     }
   }
 
-  // 2. Active Anti-Pause Supabase Heartbeat + Sync CORE_DNA & BIOLAB_STATE to NEXUS_KV
+  // 2. Active Anti-Pause Supabase Heartbeat + Sync CORE_DNA
   const dnaRows = await sbSelect<{
     id: number;
     dna_markdown: string;
@@ -168,24 +385,102 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
   if (dnaRows.length > 0) {
     const nowIso = new Date().toISOString();
     await sbUpdate(env, "core_dna_capsule", "id=eq.1", { updated_at: nowIso });
-    await env.NEXUS_KV.put(
-      "CORE_DNA",
-      JSON.stringify({ ...dnaRows[0], updated_at: nowIso })
-    );
+    await env.NEXUS_KV.put("CORE_DNA", JSON.stringify({ ...dnaRows[0], updated_at: nowIso }));
     kvDnaSynced = true;
   }
 
-  const bioRows = await sbSelect<Record<string, unknown>>(
+  // 3. SRV-FEAT-03: Auto-backfill longitudinal Garmin history from VAULT_R2 if biolab_daily_metrics has < 15 rows
+  const recentBioRows = await sbSelect<Record<string, any>>(
     env,
     "biolab_daily_metrics",
-    "select=*&order=metric_date.desc&limit=1"
-  );
-  if (bioRows.length > 0) {
-    await env.NEXUS_KV.put("BIOLAB_STATE", JSON.stringify(bioRows[0]));
+    "select=*&order=metric_date.desc&limit=20"
+  ).catch(() => []);
+
+  if (recentBioRows.length < 15) {
+    const bf = await backfillBiolabHistoryFromR2_160(env as any).catch(() => null);
+    if (bf?.ok) historyBackfilledDays = bf.upserted_days;
+  }
+
+  // 4. SRV-BUG-05 Fix: Sync BIOLAB_STATE to NEXUS_KV while PRESERVING existing summary (or enriching from snapshot.json)!
+  const latestBioRow =
+    recentBioRows[0] ||
+    (
+      await sbSelect<Record<string, any>>(
+        env,
+        "biolab_daily_metrics",
+        "select=*&order=metric_date.desc&limit=1"
+      ).catch(() => [])
+    )[0];
+
+  if (latestBioRow) {
+    let existingSummary: Record<string, any> | null = null;
+    try {
+      const prevRaw = await env.NEXUS_KV.get("BIOLAB_STATE");
+      if (prevRaw) {
+        const prev = JSON.parse(prevRaw);
+        if (prev?.summary && typeof prev.summary === "object") {
+          existingSummary = prev.summary;
+        }
+      }
+    } catch {}
+
+    if (!existingSummary) {
+      try {
+        const snapObj = await env.VAULT_R2.get("biolab/state/snapshot.json");
+        if (snapObj) {
+          const snap = (await snapObj.json()) as Record<string, any>;
+          const slpSec = Number(snap?.atAGlance?.sleepScore?.durationSeconds || 0);
+          existingSummary = {
+            sync_id: snap?.syncGate?.syncId ?? null,
+            synced_at: snap?.asOf ?? new Date().toISOString(),
+            zona: snap?.kesiapan?.zona ?? null,
+            status_label: snap?.kesiapan?.status ?? null,
+            sleep_hours: slpSec >= 1800 ? Math.round((slpSec / 3600) * 10) / 10 : null,
+            body_battery_wake: snap?.atAGlance?.bodyBattery?.atWake ?? snap?.atAGlance?.bodyBattery?.highest ?? null,
+            atl: snap?.bebanLatihan?.atl ?? null,
+            ctl: snap?.bebanLatihan?.ctl ?? null,
+            tsb: snap?.bebanLatihan?.tsb ?? null,
+            acwr_label: snap?.bebanLatihan?.acwrLabel ?? null,
+            insight_headline: snap?.kesiapan?.arahAktivitas || snap?.kesiapan?.alasan || null,
+            biolab_dashboard_url: "https://gayuh-biolab.pages.dev",
+          };
+        }
+      } catch {}
+    }
+
+    summaryPreserved = Boolean(existingSummary);
+    await env.NEXUS_KV.put(
+      "BIOLAB_STATE",
+      JSON.stringify({
+        ...latestBioRow,
+        ...(existingSummary ? { summary: existingSummary } : {}),
+      })
+    );
     kvBiolabSynced = true;
   }
 
-  // 3. Dead-Letter Queue (QUEUED_DLQ) Retry Processor
+  // 5. SRV-FEAT-05: Autonomous Memory Vault Compaction, Multi-Tag QA Probe Cleaner, & R2 30-Day Ephemeral Uploads GC
+  const [compaction, qaPurge, r2Deleted] = await Promise.all([
+    consolidateAndValidateVault150(env as any).catch(() => ({
+      sterilized_legacy: 0,
+      deduplicated_habits: 0,
+      deduplicated_vectors: 0,
+      remaining_active_habits: 0,
+      core_dna_synced: false,
+    })),
+    purgeQaProbes160(env as any).catch(() => ({
+      purged_habits: 0,
+      purged_vectors: 0,
+      purged_r2_objects: 0,
+      total_purged: 0,
+    })),
+    collectExpiredR2Uploads(env),
+  ]);
+
+  // 6. SRV-FEAT-04: Refresh Proactive Briefing & Physiology Anomaly Detector
+  const briefing = await buildAndPublishProactiveBriefing(env, trigger, false);
+
+  // 7. Dead-Letter Queue (QUEUED_DLQ) Retry Processor
   const dlqItems = await sbSelect<{
     id: number;
     trace_id: string;
@@ -229,25 +524,25 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
         "content_hash"
       );
 
-      await sbUpdate(env, "system_audit_ledger", `id=eq.${item.id}`, {
-        resolved: true,
-      });
+      await sbUpdate(env, "system_audit_ledger", `id=eq.${item.id}`, { resolved: true });
       dlqRecovered++;
-    } catch {
-      // Keep unresolved for next scheduled cycle
-    }
+    } catch {}
   }
 
   await logAuditLedger(env, {
     trace_id: `cron_${Date.now()}`,
     event_status: "OK",
     latency_ms: Date.now() - startedAt,
-    summary: `Cron maintenance (${trigger}): heartbeat=OK, encrypted=${keysEncrypted}, dlq=${dlqRecovered}/${dlqRetried}`,
+    summary: `Cron v1.6.0 (${trigger}): summary_kept=${summaryPreserved}, backfill=${historyBackfilledDays}, qa_purged=${qaPurge.total_purged}, r2_gc=${r2Deleted}, anomalies=${briefing.anomalies.length}`,
     raw_payload: {
       trigger,
       keys_encrypted: keysEncrypted,
-      kv_dna_synced: kvDnaSynced,
-      kv_biolab_synced: kvBiolabSynced,
+      biolab_summary_preserved: summaryPreserved,
+      history_backfilled_days: historyBackfilledDays,
+      compaction,
+      qa_purged: qaPurge.total_purged,
+      r2_expired_uploads_deleted: r2Deleted,
+      anomalies: briefing.anomalies,
       dlq_retried: dlqRetried,
       dlq_recovered: dlqRecovered,
     },
@@ -256,28 +551,49 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
 
   return {
     ran_at: new Date().toISOString(),
+    version: "1.6.0",
     trigger,
     supabase_heartbeat: true,
     keys_encrypted: keysEncrypted,
     kv_dna_synced: kvDnaSynced,
     kv_biolab_synced: kvBiolabSynced,
+    biolab_summary_preserved: summaryPreserved,
+    history_backfilled_days: historyBackfilledDays,
+    vault_compacted: {
+      sterilized_legacy: compaction.sterilized_legacy,
+      deduplicated_habits: compaction.deduplicated_habits,
+      deduplicated_vectors: compaction.deduplicated_vectors,
+      remaining_active_habits: compaction.remaining_active_habits,
+    },
+    qa_probes_purged: qaPurge.total_purged,
+    r2_expired_uploads_deleted: r2Deleted,
+    proactive_briefing: {
+      mode: briefing.mode,
+      anomalies: briefing.anomalies,
+      title: briefing.title,
+      push_sent: briefing.push_sent,
+    },
     dlq_retried: dlqRetried,
     dlq_recovered: dlqRecovered,
   };
 }
 
 async function isAuthorizedRequest(request: Request, env: Env, rawBody: string): Promise<boolean> {
+  const hasHmacHeaders = request.headers.has("X-Nexus-Timestamp") || request.headers.has("X-Nexus-Signature");
+  if (hasHmacHeaders) {
+    const hmacCheck = await verifyNexusHmac(
+      env.DEVICE_HMAC_SECRET,
+      request.headers.get("X-Nexus-Timestamp"),
+      request.headers.get("X-Nexus-Signature"),
+      rawBody
+    );
+    return hmacCheck.ok;
+  }
   const bioHeader = request.headers.get("X-Biolab-Token");
   if (bioHeader && env.BIOLAB_SYNC_TOKEN && timingSafeEqualStr(bioHeader.trim(), env.BIOLAB_SYNC_TOKEN)) {
     return true;
   }
-  const hmacCheck = await verifyNexusHmac(
-    env.DEVICE_HMAC_SECRET,
-    request.headers.get("X-Nexus-Timestamp"),
-    request.headers.get("X-Nexus-Signature"),
-    rawBody
-  );
-  return hmacCheck.ok;
+  return false;
 }
 
 export default {
@@ -297,11 +613,30 @@ export default {
         JSON.stringify({
           ok: true,
           worker: "tricore-nexus-cron",
+          version: "1.6.0",
           schedules: ["0 20 */3 * *", "45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"],
           biolab_dispatch_ready: Boolean(env.GITHUB_DISPATCH_TOKEN),
         }),
         { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
       );
+    }
+
+    if (request.method === "GET" && url.pathname === "/briefing") {
+      if (!(await isAuthorizedRequest(request, env, ""))) {
+        return new Response(JSON.stringify({ ok: false, error: "UNAUTHORIZED" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
+      const cached = await env.NEXUS_KV.get("BIOLAB_PROACTIVE_BRIEFING_V16");
+      if (cached) {
+        return new Response(cached, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
+      const fresh = await buildAndPublishProactiveBriefing(env, "on_demand_briefing", false);
+      return Response.json({ ok: true, version: "1.6.0", ...fresh });
     }
 
     if (request.method === "POST" && url.pathname === "/dispatch-biolab") {
@@ -313,7 +648,7 @@ export default {
         });
       }
       const result = await dispatchBiolabSync(env, "manual_precision_probe", true);
-      return new Response(JSON.stringify({ ok: result.dispatched, result }), {
+      return new Response(JSON.stringify({ ok: result.dispatched, version: "1.6.0", result }), {
         status: result.dispatched ? 200 : 502,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });
@@ -329,7 +664,7 @@ export default {
       }
 
       const result = await runMaintenanceCycle(env, "manual_probe");
-      return new Response(JSON.stringify({ ok: true, result }), {
+      return new Response(JSON.stringify({ ok: true, version: "1.6.0", result }), {
         status: 200,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });

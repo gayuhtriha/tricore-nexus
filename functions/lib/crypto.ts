@@ -1,3 +1,5 @@
+import { isAllowedPublicR2Key160 } from "./r2-vision-pdf-v160";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -81,7 +83,7 @@ export async function verifyNexusHmac(
 
 export async function signR2UrlToken(
   secret: string,
-  method: "GET" | "PUT",
+  method: "GET" | "PUT" | "DELETE",
   r2Key: string,
   expEpochSec: number
 ): Promise<string> {
@@ -96,10 +98,11 @@ export async function verifyR2UrlToken(
   sigStr: string | null
 ): Promise<boolean> {
   if (!secret || !r2Key || !expStr || !sigStr) return false;
+  if (!isAllowedPublicR2Key160(r2Key)) return false;
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || Math.floor(Date.now() / 1000) > exp) return false;
   const normalizedMethod = method === "HEAD" ? "GET" : method.toUpperCase();
-  if (normalizedMethod !== "GET" && normalizedMethod !== "PUT") return false;
+  if (normalizedMethod !== "GET" && normalizedMethod !== "PUT" && normalizedMethod !== "DELETE") return false;
   const expected = await signR2UrlToken(secret, normalizedMethod, r2Key, exp);
   return timingSafeEqualStr(expected, sigStr.trim().toLowerCase());
 }

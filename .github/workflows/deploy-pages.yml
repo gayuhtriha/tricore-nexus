@@ -1,4 +1,4 @@
-name: Deploy TriCore Nexus to Cloudflare Pages
+name: Deploy TriCore Nexus Pages & Precision Cron v1.6.0
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Resolve Account ID and Deploy Cloudflare Pages Functions
+      - name: Resolve Account ID and Deploy Cloudflare Pages + Precision Cron Worker
         env:
           CF_TOK_O: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_TOK_A: ${{ secrets.CLAUDFLARE_API_TOKEN }}
@@ -54,5 +54,7 @@ jobs:
                 .catch(e => { console.error(e); process.exit(1); });
             ')
           fi
-          echo "Deploying v1.4.2 to Cloudflare Pages project: tricore-nexus..."
+          echo "Deploying Backend v1.6.0 to Cloudflare Pages project: tricore-nexus..."
           npx wrangler pages deploy public --project-name=tricore-nexus --branch=main --commit-dirty=true
+          echo "Deploying Precision Cron Worker v1.6.0: tricore-nexus-cron..."
+          (cd cron-worker && npx wrangler deploy)

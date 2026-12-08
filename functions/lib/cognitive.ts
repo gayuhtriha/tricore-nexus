@@ -1,8 +1,8 @@
 import { decryptVaultSecret } from "./crypto";
-import { sbUpdate } from "./supabase";
+import type { R2Attachment160 } from "./r2-vision-pdf-v160";
+import { sbSelect, sbUpdate } from "./supabase";
 import type {
   ArtifactKind,
-  AtomicDeepLayer,
   Env,
   ExecPulseSurface,
   QueuedArtifactHint,
@@ -87,11 +87,67 @@ export async function resolveCouncilRoster(
         api_key: plain,
         detected_tier: m.detected_tier,
       });
-    } catch {
-      // Skip malformed key without halting pipeline
-    }
+    } catch {}
   }
 
+  // SRV-BUG-02 Resilience: If RPC models missed any provider due to a transient/expired cooldown_until, read provider_vault directly!
+  const coveredProviders = new Set(candidates.map((c) => c.provider));
+  if (!coveredProviders.has("claude") || !coveredProviders.has("openai")) {
+    try {
+      const vaultRows = await sbSelect<{
+        provider: string;
+        encrypted_key: string | null;
+        detected_tier: string;
+        active: boolean;
+        cooldown_until?: string | null;
+      }>(
+        env,
+        "provider_vault",
+        "select=provider,encrypted_key,detected_tier,active,cooldown_until&active=eq.true"
+      );
+      const fallbackDefaults: Array<{ id: string; prov: string; reason: number; elo: number }> = [
+        { id: "claude-haiku-5-5", prov: "claude", reason: 96, elo: 1689 },
+        { id: "claude-sonnet-5-5", prov: "claude", reason: 97, elo: 1603 },
+        { id: "gpt-6-luna", prov: "openai", reason: 94, elo: 1640 },
+        { id: "gpt-6.2-sol", prov: "openai", reason: 97, elo: 1603 },
+        { id: "gemini-3.5-flash-lite", prov: "gemini", reason: 93, elo: 1608 },
+      ];
+      for (const vr of vaultRows) {
+        if (!vr.encrypted_key || vr.detected_tier === "EXHAUSTED") continue;
+        if (vr.cooldown_until && Date.parse(vr.cooldown_until) < Date.now()) {
+          sbUpdate(env, "provider_vault", `provider=eq.${encodeURIComponent(vr.provider)}`, {
+            cooldown_until: null,
+            updated_at: new Date().toISOString(),
+          }).catch(() => {});
+        }
+        let plain = "";
+        try {
+          plain = await decryptVaultSecret(env.MASTER_VAULT_KEY, vr.encrypted_key);
+        } catch {
+          continue;
+        }
+        if (!plain) continue;
+        for (const fd of fallbackDefaults.filter((d) => d.prov === vr.provider)) {
+          if (!candidates.some((c) => c.model_id === fd.id)) {
+            candidates.push({
+              model_id: fd.id,
+              provider: vr.provider,
+              supports_vision: true,
+              s_eff: computeSeff({
+                global_reasoning_score: fd.reason,
+                personal_elo: fd.elo,
+                detected_tier: vr.detected_tier || "PRO_SCALE",
+              }),
+              api_key: plain,
+              detected_tier: vr.detected_tier || "PRO_SCALE",
+            });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // Prefer fast high-ELO Frontier models first so Sidang 3-Cortex completes in <4.5s!
   candidates.sort((a, b) => b.s_eff - a.s_eff);
 
   const workersFallback: ScoredRuntimeModel = {
@@ -107,13 +163,18 @@ export async function resolveCouncilRoster(
     detected_tier: "FREE",
   };
 
-  const lead = candidates[0] ?? workersFallback;
+  const lead =
+    candidates.find((c) => c.provider === "claude") ??
+    candidates[0] ??
+    workersFallback;
   const crossProviderCritic =
-    candidates.find((c) => c.provider !== lead.provider) ?? workersFallback;
+    candidates.find((c) => c.provider !== lead.provider && (c.provider === "openai" || c.provider === "claude")) ??
+    candidates.find((c) => c.provider !== lead.provider) ??
+    workersFallback;
   const scout =
     [...candidates].sort((a, b) => {
-      const aFast = a.model_id.includes("flash") || a.model_id.includes("mini") ? 1 : 0;
-      const bFast = b.model_id.includes("flash") || b.model_id.includes("mini") ? 1 : 0;
+      const aFast = a.model_id.includes("flash") || a.model_id.includes("haiku") || a.model_id.includes("luna") ? 1 : 0;
+      const bFast = b.model_id.includes("flash") || b.model_id.includes("haiku") || b.model_id.includes("luna") ? 1 : 0;
       return bFast - aFast || b.s_eff - a.s_eff;
     })[0] ?? workersFallback;
 
@@ -140,7 +201,7 @@ async function recordProviderRateState(
   if (provider === "workers_ai") return;
   try {
     if (httpStatus === 429 || httpStatus === 402 || httpStatus === 503) {
-      const cooldownIso = new Date(Date.now() + 3 * 60_000).toISOString();
+      const cooldownIso = new Date(Date.now() + 60_000).toISOString();
       await sbUpdate(env, "provider_vault", `provider=eq.${encodeURIComponent(provider)}`, {
         cooldown_until: cooldownIso,
         updated_at: new Date().toISOString(),
@@ -161,13 +222,12 @@ async function recordProviderRateState(
           detected_tier: detectTierFromRateLimit(tpm),
           tpm_limit: tpm,
           remaining_tokens: Number.isFinite(rem) ? rem : tpm,
+          cooldown_until: null,
           updated_at: new Date().toISOString(),
         });
       }
     }
-  } catch {
-    // Telemetry update is non-blocking
-  }
+  } catch {}
 }
 
 export async function callCognitiveModel(
@@ -175,31 +235,40 @@ export async function callCognitiveModel(
   model: ScoredRuntimeModel,
   systemPrompt: string,
   userPrompt: string,
-  maxTokens = 1400
-): Promise<{ text: string; usedModelId: string; degradedFallback: boolean }> {
-  // 1. Native Cloudflare Workers AI path
-  const runWorkersAi = async (): Promise<{
-    text: string;
-    usedModelId: string;
-    degradedFallback: boolean;
-  }> => {
+  maxTokens = 1200,
+  attachment?: R2Attachment160 | null
+): Promise<{
+  text: string;
+  usedModelId: string;
+  degradedFallback: boolean;
+  promptTokens: number;
+  cachedTokens: number;
+  completionTokens: number;
+}> {
+  const augmentedUserPrompt =
+    attachment?.kind === "pdf" && attachment.extractedText
+      ? `[DOKUMEN PDF R2 (${attachment.r2Key} · ${attachment.pageCount || 1} hal)]:\n${attachment.extractedText}\n\n---\n${userPrompt}`
+      : attachment?.kind === "text" && attachment.extractedText
+      ? `[BERKAS TEKS R2 (${attachment.r2Key})]:\n${attachment.extractedText}\n\n---\n${userPrompt}`
+      : userPrompt;
+
+  const runWorkersAi = async () => {
     const res = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast" as any, {
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
+        { role: "user", content: augmentedUserPrompt },
       ],
       max_tokens: maxTokens,
-        output_config: { effort: /haiku/i.test(String(model || modelId || '')) ? 'low' : 'medium' },
       temperature: 0.25,
     })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-    const txt =
-      res?.response ||
-      res?.choices?.[0]?.message?.content ||
-      "";
+    const txt = res?.response || res?.choices?.[0]?.message?.content || "";
     return {
       text: String(txt).trim(),
       usedModelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       degradedFallback: model.provider !== "workers_ai",
+      promptTokens: 320,
+      cachedTokens: 0,
+      completionTokens: 140,
     };
   };
 
@@ -211,16 +280,22 @@ export async function callCognitiveModel(
     if (model.provider === "gemini") {
       const tryGeminiModel = async (mId: string): Promise<Response> => {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 14_000);
+        const timer = setTimeout(() => ctrl.abort(), 12_000);
         try {
+          const parts: any[] = [];
+          if (attachment?.kind === "image" && attachment.base64) {
+            parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.base64 } });
+          }
+          parts.push({ text: augmentedUserPrompt });
+
           return await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mId)}:generateContent?key=${encodeURIComponent(model.api_key!)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mId)}:generateContent`,
             {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", "x-goog-api-key": model.api_key! },
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemPrompt }] },
-                contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+                contents: [{ role: "user", parts }],
                 generationConfig: {
                   temperature: 0.25,
                   maxOutputTokens: maxTokens,
@@ -235,14 +310,8 @@ export async function callCognitiveModel(
       };
 
       const normalizeGem = (id: string) =>
-        id === "claude-haiku-5-5"
-          ? "gemini-3.5-flash-lite"
-          : id === "gemini-3.5-flash-lite"
-          ? "gemini-3.5-flash-lite-lite"
-          : id;
-      const chain = Array.from(
-        new Set([normalizeGem(model.model_id), "gemini-3.5-flash-lite", "gemini-2.0-flash"]),
-      );
+        id.startsWith("gemini-") ? id.replace(/-lite-lite$/, "-lite") : "gemini-3.5-flash-lite";
+      const chain = Array.from(new Set([normalizeGem(model.model_id), "gemini-3.5-flash-lite", "gemini-2.0-flash"]));
       let activeGeminiId = chain[0]!;
       let resp = await tryGeminiModel(activeGeminiId);
       for (let idx = 1; !resp.ok && (resp.status === 404 || resp.status === 400) && idx < chain.length; idx++) {
@@ -254,19 +323,38 @@ export async function callCognitiveModel(
         return runWorkersAi();
       }
       await recordProviderRateState(env, "gemini", resp.headers, 200);
-      const data = (await resp.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
+      const data = (await resp.json()) as any;
       const out =
         data?.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text || "")
+          ?.map((p: any) => p.text || "")
           .join("\n")
           .trim() || "";
       if (!out) return runWorkersAi();
-      return { text: out, usedModelId: activeGeminiId, degradedFallback: false };
+      return {
+        text: out,
+        usedModelId: activeGeminiId,
+        degradedFallback: false,
+        promptTokens: data?.usageMetadata?.promptTokenCount || 250,
+        cachedTokens: data?.usageMetadata?.cachedContentTokenCount || 0,
+        completionTokens: data?.usageMetadata?.candidatesTokenCount || 120,
+      };
     }
 
     if (model.provider === "claude") {
+      const userContent: any[] = [];
+      if (attachment?.kind === "image" && attachment.base64) {
+        userContent.push({
+          type: "image",
+          source: { type: "base64", media_type: attachment.mimeType, data: attachment.base64 },
+        });
+      } else if (attachment?.kind === "pdf" && attachment.base64) {
+        userContent.push({
+          type: "document",
+          source: { type: "base64", media_type: "application/pdf", data: attachment.base64 },
+        });
+      }
+      userContent.push({ type: "text", text: augmentedUserPrompt });
+
       const resp = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
@@ -277,17 +365,27 @@ export async function callCognitiveModel(
         body: JSON.stringify({
           model: model.model_id,
           max_tokens: maxTokens,
-          system: systemPrompt,
-          messages: [{ role: "user", content: userPrompt }],
+          output_config: { effort: model.model_id.includes("haiku") ? "low" : "low" },
+          system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
+          messages: [{ role: "user", content: userContent }],
         }),
       });
       await recordProviderRateState(env, "claude", resp.headers, resp.status);
       if (!resp.ok) return runWorkersAi();
-      const data = (await resp.json()) as { content?: Array<{ text?: string }> };
-      const out = data?.content?.map((c) => c.text || "").join("\n").trim() || "";
-      return out
-        ? { text: out, usedModelId: model.model_id, degradedFallback: false }
-        : runWorkersAi();
+      const data = (await resp.json()) as any;
+      const out = data?.content?.map((c: any) => c.text || "").join("\n").trim() || "";
+      if (!out) return runWorkersAi();
+      const u = data?.usage || {};
+      const cached = u.cache_read_input_tokens || 0;
+      const pTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + cached;
+      return {
+        text: out,
+        usedModelId: model.model_id,
+        degradedFallback: false,
+        promptTokens: pTok || 350,
+        cachedTokens: cached,
+        completionTokens: u.output_tokens || 160,
+      };
     }
 
     if (model.provider === "openai" || model.provider === "openrouter_fallback") {
@@ -295,31 +393,55 @@ export async function callCognitiveModel(
         model.provider === "openai"
           ? "https://api.openai.com/v1/chat/completions"
           : "https://openrouter.ai/api/v1/chat/completions";
+      const isSol = model.model_id.includes("6.2");
+      const userContent: any =
+        attachment?.kind === "image" && attachment.base64
+          ? [
+              { type: "text", text: augmentedUserPrompt },
+              {
+                type: "image_url",
+                image_url: { url: `data:${attachment.mimeType};base64,${attachment.base64}`, detail: "auto" },
+              },
+            ]
+          : augmentedUserPrompt;
+
+      const payload: Record<string, unknown> = {
+        model: model.model_id,
+        max_completion_tokens: maxTokens,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userContent },
+        ],
+      };
+      if (model.provider === "openai") {
+        payload.prompt_cache_key = "nexus-council-v160";
+        payload.reasoning_effort = isSol ? "low" : "none";
+      }
+      if (!isSol) {
+        payload.temperature = 0.25;
+      }
+
       const resp = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${model.api_key}`,
         },
-        body: JSON.stringify({
-          model: model.model_id,
-          max_tokens: maxTokens,
-          temperature: 0.25,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-        }),
+        body: JSON.stringify(payload),
       });
       await recordProviderRateState(env, model.provider, resp.headers, resp.status);
       if (!resp.ok) return runWorkersAi();
-      const data = (await resp.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
+      const data = (await resp.json()) as any;
       const out = data?.choices?.[0]?.message?.content?.trim() || "";
-      return out
-        ? { text: out, usedModelId: model.model_id, degradedFallback: false }
-        : runWorkersAi();
+      if (!out) return runWorkersAi();
+      return {
+        text: out,
+        usedModelId: model.model_id,
+        degradedFallback: false,
+        promptTokens: data?.usage?.prompt_tokens || 350,
+        cachedTokens: data?.usage?.prompt_tokens_details?.cached_tokens || 0,
+        completionTokens: data?.usage?.completion_tokens || 140,
+      };
     }
   } catch {
     return runWorkersAi();
@@ -371,7 +493,7 @@ export function detectRequestedArtifacts(
 
 function summarizeArtifactHint(kinds: ArtifactKind[]): QueuedArtifactHint {
   if (kinds.length === 0) return "NONE";
-  if (kinds.length === 1) return kinds[0];
+  if (kinds.length === 1) return kinds[0]!;
   if (kinds.length === 2 && kinds.includes("PDF_DOC") && kinds.includes("IMAGE_VISUAL")) {
     return "COMBO_PDF_IMAGE";
   }
@@ -416,7 +538,7 @@ export function enforceSurfaceWordCap(surface: ExecPulseSurface): {
   surface: ExecPulseSurface;
   overflowNote: string | null;
 } {
-  const MAX_WORDS = 54; // Strict safety margin under the 60-word Clean Surface rule
+  const MAX_WORDS = 54;
   const cleanWords = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 
   const headlineWords = cleanWords(surface.headline || "Sintesis eksekutif selesai.");
@@ -485,7 +607,7 @@ export function computeBioInterruptionScore(params: {
 export function extractJsonObject(raw: string): Record<string, unknown> | null {
   if (!raw) return null;
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : raw.trim();
+  const candidate = fenced ? fenced[1]!.trim() : raw.trim();
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) return null;

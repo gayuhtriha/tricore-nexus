@@ -1,5 +1,6 @@
 import { computeBioInterruptionScore } from "../lib/cognitive";
 import { sha256Hex } from "../lib/crypto";
+import { backfillBiolabHistoryFromR2_160 } from "../lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert } from "../lib/supabase";
 import type { Env, NexusRequestData } from "../lib/types";
 
@@ -19,6 +20,18 @@ interface BiolabSummaryMeta {
   biolab_dashboard_url?: string;
 }
 
+interface BiolabHistoryRowInput {
+  metric_date: string;
+  device_profile?: string;
+  hrv_overnight_ms?: number | null;
+  hrv_status?: "BALANCED" | "UNBALANCED" | "LOW" | "POOR";
+  rhr_bpm?: number | null;
+  recovery_sleep_score?: number | null;
+  training_load_acwr?: number | null;
+  readiness_index?: number;
+  clinical_flags?: string[];
+}
+
 interface BiolabSyncPayload {
   metric_date?: string;
   device_profile?: string;
@@ -31,6 +44,7 @@ interface BiolabSyncPayload {
   clinical_flags?: string[];
   biolab_summary?: BiolabSummaryMeta;
   chat_context_capsule?: Record<string, unknown>;
+  history_batch?: BiolabHistoryRowInput[];
 }
 
 async function generateShortBioInsight(
@@ -116,9 +130,7 @@ async function dispatchProactivePush(
       });
       if (r.ok) sent++;
     }
-  } catch {
-    // non-fatal push delivery
-  }
+  } catch {}
   return { sent };
 }
 
@@ -127,11 +139,9 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   const { request, env, data } = context;
   const url = new URL(request.url);
 
-  // Mode khusus 1x bootstrap: unggah berkas garth_session_r2.tar.gz.enc dari PC lokal langsung ke VAULT_R2
   if (url.searchParams.get("mode") === "upload_session") {
     const ab = await request.arrayBuffer();
     const bytes = new Uint8Array(ab);
-    // Validasi header OpenSSL "Salted__"
     const headerAscii = new TextDecoder().decode(bytes.subarray(0, 8));
     if (bytes.byteLength < 32 || headerAscii !== "Salted__") {
       return new Response(
@@ -213,10 +223,11 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
         );
   readinessIndex = Math.max(1, Math.min(100, readinessIndex));
 
+  const syncedIso = new Date().toISOString();
   const record = {
     metric_date: metricDate,
-    synced_at: new Date().toISOString(),
-    device_profile: (body.device_profile || "Forerunner 965").slice(0, 64),
+    synced_at: syncedIso,
+    device_profile: (body.device_profile || "Garmin Forerunner 965").slice(0, 64),
     hrv_overnight_ms:
       typeof body.hrv_overnight_ms === "number" ? body.hrv_overnight_ms : 62.5,
     hrv_status: hrvStatus,
@@ -226,6 +237,35 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     readiness_index: readinessIndex,
     clinical_flags: Array.isArray(body.clinical_flags) ? body.clinical_flags : [],
   };
+
+  // SRV-FEAT-03: Batch-upsert longitudinal history_batch when provided by cloud_r2_runner.py!
+  let historyUpsertedCount = 0;
+  if (Array.isArray(body.history_batch) && body.history_batch.length > 0) {
+    const cleanBatch = body.history_batch
+      .filter((r) => r && typeof r.metric_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.metric_date) && r.metric_date !== metricDate)
+      .map((r) => ({
+        metric_date: r.metric_date,
+        synced_at: syncedIso,
+        device_profile: (r.device_profile || "Garmin Forerunner 965").slice(0, 64),
+        hrv_overnight_ms: typeof r.hrv_overnight_ms === "number" ? r.hrv_overnight_ms : null,
+        hrv_status: validStatuses.includes(r.hrv_status as any) ? r.hrv_status! : "BALANCED",
+        rhr_bpm: typeof r.rhr_bpm === "number" ? Math.round(r.rhr_bpm) : null,
+        recovery_sleep_score:
+          typeof r.recovery_sleep_score === "number"
+            ? Math.max(0, Math.min(100, Math.round(r.recovery_sleep_score)))
+            : null,
+        training_load_acwr:
+          typeof r.training_load_acwr === "number" ? Math.round(r.training_load_acwr * 100) / 100 : 1.0,
+        readiness_index:
+          typeof r.readiness_index === "number" ? Math.max(1, Math.min(100, Math.round(r.readiness_index))) : 76,
+        clinical_flags: Array.isArray(r.clinical_flags) ? r.clinical_flags : [],
+      }));
+
+    for (let i = 0; i < cleanBatch.length; i += 50) {
+      await sbInsert(env, "biolab_daily_metrics", cleanBatch.slice(i, i + 50), "metric_date");
+    }
+    historyUpsertedCount = cleanBatch.length;
+  }
 
   const upserted = await sbInsert(env, "biolab_daily_metrics", record, "metric_date");
 
@@ -243,7 +283,6 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   };
   await env.NEXUS_KV.put("BIOLAB_STATE", JSON.stringify(kvStatePayload));
 
-  // Simpan 100% konteks padat BioLab (chat_context.json) ke KV & R2 agar otak Nexus memegang 100% data kesehatan penuh
   if (body.chat_context_capsule && typeof body.chat_context_capsule === "object") {
     const capsuleStr = JSON.stringify(body.chat_context_capsule);
     await Promise.all([
@@ -254,6 +293,10 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     ]);
   }
 
+  // Refresh longitudinal BIOLAB_HISTORY_SERIES in background from snapshot.json if available
+  const refreshSeriesPromise = backfillBiolabHistoryFromR2_160(env as any).catch(() => null);
+  if (typeof context.waitUntil === "function") context.waitUntil(refreshSeriesPromise);
+
   const govSample = computeBioInterruptionScore({
     urgency: readinessIndex < 55 || acwr > 1.35 ? 88 : 74,
     impact: 82,
@@ -261,7 +304,6 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     readinessIndex,
   });
 
-  // Simpan juga notifikasi terbaru untuk polling Android WorkManager / Web Push Service Worker
   const latestNotification = {
     id: `bio_notif_${Date.now()}`,
     created_at: new Date().toISOString(),
@@ -287,16 +329,18 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     trace_id: traceId,
     event_status: "OK",
     latency_ms: Date.now() - startedAt,
-    summary: `BioLab synced (${metricDate}): readiness=${readinessIndex}, HRV=${hrvStatus}, push_sent=${pushResult.sent}`,
-    raw_payload: { ...record, ai_recommendation: aiInsight },
+    summary: `BioLab synced (${metricDate}): readiness=${readinessIndex}, HRV=${hrvStatus}, history_batch=${historyUpsertedCount}, push_sent=${pushResult.sent}`,
+    raw_payload: { ...record, history_upserted: historyUpsertedCount, ai_recommendation: aiInsight },
     resolved: true,
   });
 
   return new Response(
     JSON.stringify({
       ok: true,
+      version: "1.6.0",
       auth_mode: data.authMode,
       biolab: upserted[0] ?? record,
+      history_upserted: historyUpsertedCount,
       summary: summaryMeta,
       push_dispatched: pushResult.sent,
       governor: {

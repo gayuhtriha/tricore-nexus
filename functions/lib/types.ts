@@ -103,12 +103,19 @@ export interface FastAckEvent {
 export interface FinalCardEvent {
   phase: "FINAL_CARD";
   trace_id: string;
+  version?: string;
   lead_model: string;
   critic_model: string;
   surface: ExecPulseSurface;
   artifacts: ArtifactDescriptor[];
   deep_layers: AtomicDeepLayer[];
   pending_action?: ActionPillGuard | null;
+  prompt_tokens?: number;
+  cached_tokens?: number;
+  completion_tokens?: number;
+  memory_saved?: boolean;
+  memory_ops?: string[];
+  latency_ms?: number;
 }
 
 export interface UnifiedContextModel {

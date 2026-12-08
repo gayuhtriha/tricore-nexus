@@ -14,7 +14,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   if (!prompt) {
     return Response.json(
-      { ok: false, error: "EMPTY_PROMPT", version: "1.5.0", received_keys: Object.keys(body || {}) },
+      { ok: false, error: "EMPTY_PROMPT", version: "1.6.0", received_keys: Object.keys(body || {}) },
       { status: 400 }
     );
   }
@@ -23,8 +23,8 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const traceId = "nx_" + Array.from(traceBytes).map((b) => b.toString(16).padStart(2, "0")).join("");
   const srcMod = body.source === "voice" ? "voice" : "text";
   const surf = String(body.surface || "nexus_synapse");
+  const r2Key = body.r2_key || body.r2_source_key || null;
 
-  // Start epistemic memory lifecycle at t=0ms in parallel, with 400ms post-answer grace + waitUntil guarantee!
   const memPromise =
     surf !== "incognito_zero_pii"
       ? runEpistemicMemoryLifecycle150(env, prompt, traceId, srcMod).catch(() => ({
@@ -40,6 +40,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     surface: surf,
     source: srcMod,
     extraContext: body.extra_context || null,
+    r2Key,
     history: Array.isArray(body.history) ? body.history : [],
   });
 
@@ -56,7 +57,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       critic_model: out.routed_tier.toLowerCase(),
       event_status: "OK",
       latency_ms: out.latency_ms,
-      summary: `[v1.5.0${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
+      summary: `[v1.6.0${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
       resolved: true,
     }),
   ]);
@@ -67,6 +68,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     ...out,
     trace_id: traceId,
     badge: out.lead_model,
+    council_badge: out.lead_model,
     memory_saved: memDone.saved,
     memory_ops: memDone.opSummary,
     saved_facts: memDone.facts,

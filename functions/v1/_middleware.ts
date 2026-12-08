@@ -1,3 +1,4 @@
+import { isAllowedPublicR2Key160 } from "../lib/r2-vision-pdf-v160";
 import { timingSafeEq142, verifyHmac142, verifyR2Token142, type V142Env, type V142ReqData } from "../lib/synapse-v142-engine";
 
 export const CORS_HEADERS: Record<string, string> = {
@@ -11,8 +12,23 @@ export const CORS_HEADERS: Record<string, string> = {
 
 function unauthorized(reason: string): Response {
   return new Response(
-    JSON.stringify({ ok: false, error: "UNAUTHORIZED", reason, version: "1.4.2" }),
+    JSON.stringify({ ok: false, error: "UNAUTHORIZED", reason, version: "1.6.0" }),
     { status: 401, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
+  );
+}
+
+function forbiddenPrefix(method: string): Response {
+  if (method === "HEAD") {
+    return new Response(null, { status: 403, headers: CORS_HEADERS });
+  }
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: "FORBIDDEN_R2_PREFIX",
+      reason: "Endpoint /v1/r2-object hanya mengizinkan prefix uploads/ dan artifacts/.",
+      version: "1.6.0",
+    }),
+    { status: 403, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
   );
 }
 
@@ -39,7 +55,7 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
   // Safe zero-PII protocol/version ping for non-WebSocket GET /v1/biolab-live
   if (request.method === "GET" && !isWs && path.endsWith("/v1/biolab-live")) {
     return new Response(
-      JSON.stringify({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.4.2", version: "1.4.2" }),
+      JSON.stringify({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.6.0", version: "1.6.0" }),
       { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
     );
   }
@@ -48,7 +64,11 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
     const key = url.searchParams.get("key") || "";
     const exp = url.searchParams.get("exp");
     const sig = url.searchParams.get("sig");
+
     if (exp && sig) {
+      if (!isAllowedPublicR2Key160(key)) {
+        return forbiddenPrefix(request.method);
+      }
       if (!(await verifyR2Token142(env.DEVICE_HMAC_SECRET, request.method, key, exp, sig))) {
         return unauthorized("INVALID_OR_EXPIRED_R2_SIGNED_URL");
       }
@@ -66,17 +86,28 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
       ? ""
       : await request.clone().text();
 
-  const tsCand = request.headers.get("X-Nexus-Timestamp") || (request.method === "GET" ? url.searchParams.get("ts") : null);
-  const sigCand = request.headers.get("X-Nexus-Signature") || (request.method === "GET" ? url.searchParams.get("sig") : null);
+  const headerTs = request.headers.get("X-Nexus-Timestamp");
+  const headerSig = request.headers.get("X-Nexus-Signature");
+  const queryTs = request.method === "GET" && !path.endsWith("/v1/r2-object") ? url.searchParams.get("ts") : null;
+  const querySig = request.method === "GET" && !path.endsWith("/v1/r2-object") ? url.searchParams.get("sig") : null;
 
-  if (tsCand && sigCand) {
+  const hasExplicitHmacHeader = headerTs !== null || headerSig !== null;
+  const tsCand = headerTs || queryTs;
+  const sigCand = headerSig || querySig;
+
+  if (hasExplicitHmacHeader || (tsCand && sigCand)) {
     const check = await verifyHmac142(env.DEVICE_HMAC_SECRET, tsCand, sigCand, rawBody, 300_000);
-    if (check.ok) {
-      context.data.authMode = "HMAC";
-      context.data.rawBody = rawBody;
-      context.data.verifiedTimestamp = check.timestamp;
-      return finalize(await context.next());
+    if (!check.ok) {
+      // SRV-BUG-01: Never silently fall through to X-Biolab-Token when HMAC headers are forged or expired!
+      return unauthorized(check.reason || "INVALID_OR_EXPIRED_HMAC");
     }
+    context.data.authMode = "HMAC";
+    context.data.rawBody = rawBody;
+    context.data.verifiedTimestamp = check.timestamp;
+    if (path.endsWith("/v1/r2-object") && !isAllowedPublicR2Key160(url.searchParams.get("key"))) {
+      return forbiddenPrefix(request.method);
+    }
+    return finalize(await context.next());
   }
 
   const authBearer = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
@@ -84,11 +115,17 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
   if (bioCand && env.BIOLAB_SYNC_TOKEN && timingSafeEq142(bioCand.trim(), env.BIOLAB_SYNC_TOKEN)) {
     context.data.authMode = "BIOLAB_TOKEN";
     context.data.rawBody = rawBody;
+    if (path.endsWith("/v1/r2-object") && !isAllowedPublicR2Key160(url.searchParams.get("key"))) {
+      return forbiddenPrefix(request.method);
+    }
     return finalize(await context.next());
   }
   if (bioCand && env.DEVICE_HMAC_SECRET && timingSafeEq142(bioCand.trim(), env.DEVICE_HMAC_SECRET)) {
     context.data.authMode = "HMAC";
     context.data.rawBody = rawBody;
+    if (path.endsWith("/v1/r2-object") && !isAllowedPublicR2Key160(url.searchParams.get("key"))) {
+      return forbiddenPrefix(request.method);
+    }
     return finalize(await context.next());
   }
 

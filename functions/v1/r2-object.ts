@@ -1,11 +1,23 @@
+import { isAllowedPublicR2Key160 } from "../lib/r2-vision-pdf-v160";
 import type { Env, NexusRequestData } from "../lib/types";
+
+function validateObjectKey(key: string): { ok: true } | { ok: false; status: number; code: string } {
+  if (!key || key.includes("..")) {
+    return { ok: false, status: 400, code: "INVALID_KEY" };
+  }
+  if (!isAllowedPublicR2Key160(key)) {
+    return { ok: false, status: 403, code: "FORBIDDEN_R2_PREFIX" };
+  }
+  return { ok: true };
+}
 
 export const onRequestGet: PagesFunction<Env, any, NexusRequestData> = async (context) => {
   const url = new URL(context.request.url);
   const key = url.searchParams.get("key") || "";
-  if (!key || key.includes("..")) {
-    return new Response(JSON.stringify({ ok: false, error: "INVALID_KEY" }), {
-      status: 400,
+  const check = validateObjectKey(key);
+  if (!check.ok) {
+    return new Response(JSON.stringify({ ok: false, error: check.code }), {
+      status: check.status,
       headers: { "Content-Type": "application/json; charset=utf-8" },
     });
   }
@@ -33,8 +45,9 @@ export const onRequestGet: PagesFunction<Env, any, NexusRequestData> = async (co
 export const onRequestHead: PagesFunction<Env, any, NexusRequestData> = async (context) => {
   const url = new URL(context.request.url);
   const key = url.searchParams.get("key") || "";
-  if (!key || key.includes("..")) {
-    return new Response(null, { status: 400 });
+  const check = validateObjectKey(key);
+  if (!check.ok) {
+    return new Response(null, { status: check.status });
   }
   const head = await context.env.VAULT_R2.head(key);
   if (!head) {
@@ -50,9 +63,10 @@ export const onRequestHead: PagesFunction<Env, any, NexusRequestData> = async (c
 export const onRequestPut: PagesFunction<Env, any, NexusRequestData> = async (context) => {
   const url = new URL(context.request.url);
   const key = url.searchParams.get("key") || "";
-  if (!key || key.includes("..")) {
-    return new Response(JSON.stringify({ ok: false, error: "INVALID_KEY" }), {
-      status: 400,
+  const check = validateObjectKey(key);
+  if (!check.ok) {
+    return new Response(JSON.stringify({ ok: false, error: check.code }), {
+      status: check.status,
       headers: { "Content-Type": "application/json; charset=utf-8" },
     });
   }
@@ -72,6 +86,31 @@ export const onRequestPut: PagesFunction<Env, any, NexusRequestData> = async (co
       key,
       sizeBytes: stored?.size ?? 0,
       etag: stored?.httpEtag ?? "",
+    }),
+    {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    }
+  );
+};
+
+export const onRequestDelete: PagesFunction<Env, any, NexusRequestData> = async (context) => {
+  const url = new URL(context.request.url);
+  const key = url.searchParams.get("key") || "";
+  const check = validateObjectKey(key);
+  if (!check.ok) {
+    return new Response(JSON.stringify({ ok: false, error: check.code }), {
+      status: check.status,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    });
+  }
+
+  await context.env.VAULT_R2.delete(key);
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      deleted: true,
+      key,
     }),
     {
       status: 200,
