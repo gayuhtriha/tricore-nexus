@@ -102,6 +102,6 @@ export async function logAuditLedger(
       resolved: entry.resolved ?? (entry.event_status !== "QUEUED_DLQ" && entry.event_status !== "ACTION_PENDING"),
     });
   } catch {
-    // Non-fatal telemetry guard
+    // non-fatal
   }
 }

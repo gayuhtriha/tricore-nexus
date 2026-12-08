@@ -3,14 +3,12 @@ export interface Env {
   NEXUS_KV: KVNamespace;
   VAULT_R2: R2Bucket;
 
-  // Secrets configured in Cloudflare Pages & Cron Worker
   SUPABASE_URL: string;
   SUPABASE_SERVICE_KEY: string;
   DEVICE_HMAC_SECRET: string;
   MASTER_VAULT_KEY: string;
   BIOLAB_SYNC_TOKEN: string;
 
-  // Optional S3 R2 Presign credentials (automatic HMAC R2 proxy fallback when empty)
   CLOUDFLARE_ACCOUNT_ID?: string;
   R2_BUCKET_NAME?: string;
   R2_ACCESS_KEY_ID?: string;
@@ -25,6 +23,58 @@ export interface NexusRequestData {
   rawBody: string;
   authMode: "HMAC" | "BIOLAB_TOKEN" | "SIGNED_URL" | "OPTIONS";
   verifiedTimestamp?: number;
+}
+
+export type SpecialistModelId =
+  | "gemini-3.5-flash-lite"
+  | "claude-haiku-5-5"
+  | "gpt-6-luna"
+  | "claude-sonnet-5-5"
+  | "gpt-6.2-sol";
+
+export type PlannedRoutingTier =
+  | "TIER_0_GEMINI_FREE"
+  | "TIER_1A_HAIKU_VOICE_NARRATIVE"
+  | "TIER_1B_LUNA_QUANT_JSON"
+  | "TIER_1_5_MICRO_COUNCIL"
+  | "TIER_2_HEAVY_COUNCIL";
+
+export type ChatSurfaceKind =
+  | "nexus_synapse"
+  | "gayuh_health"
+  | "biolab"
+  | "android"
+  | "android_home_wawasan"
+  | "web_pc"
+  | "incognito_zero_pii"
+  | "voice"
+  | "http";
+
+export interface WalletTelemetryV14 {
+  anthropic_budget_usd: number;
+  anthropic_spent_usd: number;
+  anthropic_remaining_usd: number;
+  openai_budget_usd: number;
+  openai_spent_usd: number;
+  openai_remaining_usd: number;
+  gemini_free_turns: number;
+  total_prompt_tokens: number;
+  total_cached_tokens: number;
+  total_completion_tokens: number;
+  overall_cache_hit_pct: number;
+  heavy_council_today: number;
+  micro_council_today: number;
+  updated_at: string;
+}
+
+export interface CrossSurfaceTurnItem {
+  seq_id: number;
+  role: "user" | "assistant";
+  content: string;
+  model: string;
+  tier: string;
+  surface: string;
+  created_at: string;
 }
 
 export type ArtifactKind = "PDF_DOC" | "IMAGE_VISUAL" | "SVG_DIAGRAM" | "CODE_ZIP";
@@ -98,6 +148,7 @@ export interface FastAckEvent {
   headline: string;
   artifact_queued: QueuedArtifactHint;
   readiness_index?: number;
+  lead_model?: string;
 }
 
 export interface FinalCardEvent {
@@ -109,6 +160,9 @@ export interface FinalCardEvent {
   artifacts: ArtifactDescriptor[];
   deep_layers: AtomicDeepLayer[];
   pending_action?: ActionPillGuard | null;
+  prompt_tokens?: number;
+  cached_tokens?: number;
+  completion_tokens?: number;
 }
 
 export interface UnifiedContextModel {
@@ -161,3 +215,146 @@ export interface UnifiedContextResponse {
     rule_statement: string;
   }>;
 }
+
+export type BiolabSemanticTone = "recovery" | "sleep" | "sport" | "context" | "alert";
+
+export type BiolabVisualBlock =
+  | {
+      type: "CORRELATION_BARS";
+      title: string;
+      sample_label?: string;
+      items: Array<{
+        label: string;
+        r_value: string;
+        pct: number;
+        positive: boolean;
+        note: string;
+      }>;
+    }
+  | {
+      type: "COMPARISON_TABLE";
+      title?: string;
+      headers: string[];
+      rows: string[][];
+    }
+  | {
+      type: "TREND_SERIES";
+      title: string;
+      unit: string;
+      baseline_low?: number;
+      baseline_high?: number;
+      delta_badge?: string;
+      points: Array<{ label: string; value: number }>;
+    }
+  | {
+      type: "KPI_GRID";
+      items: Array<{
+        label: string;
+        value: string;
+        sub?: string;
+        tone: BiolabSemanticTone;
+      }>;
+    };
+
+export type BiolabLiveClientFrame =
+  | { type: "PING"; client_ts?: number }
+  | { type: "BARGE_IN"; turn_id?: string }
+  | { type: "RESET_HISTORY" }
+  | {
+      type: "CONTEXT_SYNC";
+      segment?: string;
+      surface?: string;
+      preferred_model?: string;
+      unhinged?: boolean;
+      local_sqlite_digest?: Record<string, unknown>;
+      android_sensors?: Record<string, unknown>;
+    }
+  | {
+      type: "ASK";
+      turn_id?: string;
+      text?: string;
+      question?: string;
+      prompt?: string;
+      source?: "voice" | "text";
+      surface?: string;
+      segment?: string;
+      preferred_model?: string;
+      model_id?: string;
+      unhinged?: boolean;
+      free_conversation?: boolean;
+      suppress_logger?: boolean;
+      deep_council?: boolean;
+      extra_context?: string;
+      history?: Array<{ role: "user" | "assistant"; content: string }>;
+    };
+
+export type BiolabLiveServerFrame =
+  | {
+      type: "SESSION_READY";
+      session_id: string;
+      protocol: string;
+      direct_mode: true;
+      readiness_index: number;
+      biolab_metric_date: string | null;
+      council: { lead: string; critic: string; scout: string };
+    }
+  | { type: "PONG"; client_ts: number | null; server_ts: number }
+  | { type: "CONTEXT_ACK"; updated_at: number; segment: string }
+  | { type: "HISTORY_CLEARED"; server_ts: number }
+  | { type: "INTERRUPTED"; turn_id: string | null; server_ts: number }
+  | {
+      type: "TURN_ACK";
+      turn_id: string;
+      trace_id: string;
+      stream_model: string;
+      routed_tier?: PlannedRoutingTier;
+      zero_pii_firewall?: boolean;
+      server_ts: number;
+    }
+  | {
+      type: "MODEL_SWITCHED";
+      turn_id: string;
+      active_model: string;
+    }
+  | {
+      type: "TOKEN_DELTA";
+      turn_id: string;
+      delta: string;
+      clean_snapshot?: string;
+    }
+  | {
+      type: "TTS_SENTENCE";
+      turn_id: string;
+      seq: number;
+      sentence: string;
+    }
+  | {
+      type: "TURN_DONE";
+      turn_id: string;
+      trace_id: string;
+      answer: string;
+      tts_summary: string;
+      lead_model: string;
+      critic_model?: string;
+      scout_model?: string | null;
+      routed_tier?: PlannedRoutingTier;
+      zero_pii_firewall?: boolean;
+      verified?: boolean;
+      critic_adjusted?: boolean;
+      tone?: BiolabSemanticTone;
+      badge?: string;
+      visual_block?: BiolabVisualBlock | null;
+      follow_ups?: string[];
+      prompt_tokens?: number;
+      cached_tokens?: number;
+      cache_write_tokens?: number;
+      completion_tokens?: number;
+      turn_cost_usd?: number;
+      latency_ms?: number;
+    }
+  | {
+      type: "ERROR";
+      turn_id?: string | null;
+      code: string;
+      message: string;
+    };

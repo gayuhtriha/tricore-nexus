@@ -65,7 +65,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     });
   }
 
-  const rawPrompt = (body.prompt || "").trim();
+  const rawPrompt = (body.prompt || (body as any).question || "").trim();
   if (!rawPrompt) {
     return new Response(JSON.stringify({ ok: false, error: "EMPTY_PROMPT" }), {
       status: 400,
