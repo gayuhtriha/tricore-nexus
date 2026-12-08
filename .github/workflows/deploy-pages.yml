@@ -23,12 +23,16 @@ jobs:
 
       - name: Resolve Account ID and Deploy Cloudflare Pages Functions
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACC_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_TOK_O: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_TOK_A: ${{ secrets.CLAUDFLARE_API_TOKEN }}
+          CF_ACC_O: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_ACC_A: ${{ secrets.CLAUDFLARE_ACCOUNT_ID }}
         run: |
           set -e
+          export CLOUDFLARE_API_TOKEN="${CF_TOK_O:-$CF_TOK_A}"
+          CF_ACC_SECRET="${CF_ACC_O:-$CF_ACC_A}"
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::Secret CLOUDFLARE_API_TOKEN belum disetel di Settings -> Secrets and variables -> Actions."
+            echo "::error::Secret CLOUDFLARE_API_TOKEN maupun CLAUDFLARE_API_TOKEN belum terisi."
             exit 1
           fi
           if [ -n "$CF_ACC_SECRET" ]; then
