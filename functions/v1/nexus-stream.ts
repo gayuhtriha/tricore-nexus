@@ -57,7 +57,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
 
   let body: NexusStreamInput = {};
   try {
-    body = data.rawBody ? (JSON.parse(data.rawBody) as NexusStreamInput) : {};
+    body = (data?.rawBody ? (JSON.parse(data.rawBody) as NexusStreamInput) : await request.clone().json().catch(() => ({})));
   } catch {
     return new Response(JSON.stringify({ ok: false, error: "INVALID_JSON_BODY" }), {
       status: 400,
@@ -65,7 +65,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     });
   }
 
-  const rawPrompt = (body.prompt || (body as any).question || "").trim();
+  const rawPrompt = String(body.prompt || (body as any).question || (body as any).raw_question || (body as any).text || (body as any).message || "").trim();
   if (!rawPrompt) {
     return new Response(JSON.stringify({ ok: false, error: "EMPTY_PROMPT" }), {
       status: 400,
