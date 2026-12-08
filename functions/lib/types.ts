@@ -39,17 +39,6 @@ export type PlannedRoutingTier =
   | "TIER_1_5_MICRO_COUNCIL"
   | "TIER_2_HEAVY_COUNCIL";
 
-export type ChatSurfaceKind =
-  | "nexus_synapse"
-  | "gayuh_health"
-  | "biolab"
-  | "android"
-  | "android_home_wawasan"
-  | "web_pc"
-  | "incognito_zero_pii"
-  | "voice"
-  | "http";
-
 export interface WalletTelemetryV14 {
   anthropic_budget_usd: number;
   anthropic_spent_usd: number;
@@ -106,34 +95,12 @@ export interface ExecPulseSurface {
 }
 
 export type AtomicDeepLayer =
-  | {
-      type: "METRIC_BENTO";
-      items: Array<{ label: string; value: string; tone: "ok" | "warn" | "info" }>;
-    }
-  | {
-      type: "DIFF_MATRIX";
-      headers: string[];
-      rows: string[][];
-    }
-  | {
-      type: "COPY_DECK";
-      label: string;
-      content: string;
-    }
-  | {
-      type: "DEEP_ACCORDION";
-      title: string;
-      markdown: string;
-    }
-  | {
-      type: "TIMELINE_TRACK";
-      events: Array<{ step: string; detail: string; status: "done" | "next" }>;
-    }
-  | {
-      type: "ENTITY_DISAMBIGUATION";
-      prompt: string;
-      candidates: Array<{ slug: string; entity_type: string; score: number }>;
-    };
+  | { type: "METRIC_BENTO"; items: Array<{ label: string; value: string; tone: "ok" | "warn" | "info" }> }
+  | { type: "DIFF_MATRIX"; headers: string[]; rows: string[][] }
+  | { type: "COPY_DECK"; label: string; content: string }
+  | { type: "DEEP_ACCORDION"; title: string; markdown: string }
+  | { type: "TIMELINE_TRACK"; events: Array<{ step: string; detail: string; status: "done" | "next" }> }
+  | { type: "ENTITY_DISAMBIGUATION"; prompt: string; candidates: Array<{ slug: string; entity_type: string; score: number }> };
 
 export interface ActionPillGuard {
   type: "ACTION_PILL_GUARD";
@@ -189,72 +156,19 @@ export interface UnifiedContextResponse {
     clinical_flags?: string[];
   } | null;
   models: UnifiedContextModel[];
-  entities: Array<{
-    id: string;
-    entity_slug: string;
-    entity_type: string;
-    architecture_map: string;
-    score: number;
-  }>;
-  memories: Array<{
-    id: string;
-    category: string;
-    title: string;
-    distilled_summary: string;
-    structured_data: Record<string, unknown>;
-    deliverable_manifest: unknown[];
-    similarity: number;
-  }>;
-  axioms: Array<{
-    abstract_pattern_name: string;
-    domain_agnostic_rule: string;
-    boundary_conditions: string;
-  }>;
-  habits: Array<{
-    domain_scope: string;
-    rule_statement: string;
-  }>;
+  entities: Array<{ id: string; entity_slug: string; entity_type: string; architecture_map: string; score: number }>;
+  memories: Array<{ id: string; category: string; title: string; distilled_summary: string; structured_data: Record<string, unknown>; deliverable_manifest: unknown[]; similarity: number }>;
+  axioms: Array<{ abstract_pattern_name: string; domain_agnostic_rule: string; boundary_conditions: string }>;
+  habits: Array<{ domain_scope: string; rule_statement: string }>;
 }
 
 export type BiolabSemanticTone = "recovery" | "sleep" | "sport" | "context" | "alert";
 
 export type BiolabVisualBlock =
-  | {
-      type: "CORRELATION_BARS";
-      title: string;
-      sample_label?: string;
-      items: Array<{
-        label: string;
-        r_value: string;
-        pct: number;
-        positive: boolean;
-        note: string;
-      }>;
-    }
-  | {
-      type: "COMPARISON_TABLE";
-      title?: string;
-      headers: string[];
-      rows: string[][];
-    }
-  | {
-      type: "TREND_SERIES";
-      title: string;
-      unit: string;
-      baseline_low?: number;
-      baseline_high?: number;
-      delta_badge?: string;
-      points: Array<{ label: string; value: number }>;
-    }
-  | {
-      type: "KPI_GRID";
-      items: Array<{
-        label: string;
-        value: string;
-        sub?: string;
-        tone: BiolabSemanticTone;
-      }>;
-    };
+  | { type: "CORRELATION_BARS"; title: string; sample_label?: string; items: Array<{ label: string; r_value: string; pct: number; positive: boolean; note: string }> }
+  | { type: "COMPARISON_TABLE"; title?: string; headers: string[]; rows: string[][] }
+  | { type: "TREND_SERIES"; title: string; unit: string; baseline_low?: number; baseline_high?: number; delta_badge?: string; points: Array<{ label: string; value: number }> }
+  | { type: "KPI_GRID"; items: Array<{ label: string; value: string; sub?: string; tone: BiolabSemanticTone }> };
 
 export type BiolabLiveClientFrame =
   | { type: "PING"; client_ts?: number }
@@ -289,45 +203,15 @@ export type BiolabLiveClientFrame =
     };
 
 export type BiolabLiveServerFrame =
-  | {
-      type: "SESSION_READY";
-      session_id: string;
-      protocol: string;
-      direct_mode: true;
-      readiness_index: number;
-      biolab_metric_date: string | null;
-      council: { lead: string; critic: string; scout: string };
-    }
+  | { type: "SESSION_READY"; session_id: string; protocol: string; direct_mode: true; readiness_index: number; biolab_metric_date: string | null; council: { lead: string; critic: string; scout: string } }
   | { type: "PONG"; client_ts: number | null; server_ts: number }
   | { type: "CONTEXT_ACK"; updated_at: number; segment: string }
   | { type: "HISTORY_CLEARED"; server_ts: number }
   | { type: "INTERRUPTED"; turn_id: string | null; server_ts: number }
-  | {
-      type: "TURN_ACK";
-      turn_id: string;
-      trace_id: string;
-      stream_model: string;
-      routed_tier?: PlannedRoutingTier;
-      zero_pii_firewall?: boolean;
-      server_ts: number;
-    }
-  | {
-      type: "MODEL_SWITCHED";
-      turn_id: string;
-      active_model: string;
-    }
-  | {
-      type: "TOKEN_DELTA";
-      turn_id: string;
-      delta: string;
-      clean_snapshot?: string;
-    }
-  | {
-      type: "TTS_SENTENCE";
-      turn_id: string;
-      seq: number;
-      sentence: string;
-    }
+  | { type: "TURN_ACK"; turn_id: string; trace_id: string; stream_model: string; routed_tier?: PlannedRoutingTier; zero_pii_firewall?: boolean; server_ts: number }
+  | { type: "MODEL_SWITCHED"; turn_id: string; active_model: string }
+  | { type: "TOKEN_DELTA"; turn_id: string; delta: string; clean_snapshot?: string }
+  | { type: "TTS_SENTENCE"; turn_id: string; seq: number; sentence: string }
   | {
       type: "TURN_DONE";
       turn_id: string;
@@ -352,9 +236,4 @@ export type BiolabLiveServerFrame =
       turn_cost_usd?: number;
       latency_ms?: number;
     }
-  | {
-      type: "ERROR";
-      turn_id?: string | null;
-      code: string;
-      message: string;
-    };
+  | { type: "ERROR"; turn_id?: string | null; code: string; message: string };

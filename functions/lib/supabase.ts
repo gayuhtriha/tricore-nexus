@@ -15,10 +15,7 @@ export async function sbRpc<T>(env: Env, fnName: string, args: Record<string, un
     headers: sbHeaders(env),
     body: JSON.stringify(args),
   });
-  if (!res.ok) {
-    const errTxt = await res.text();
-    throw new Error(`Supabase RPC ${fnName} failed (${res.status}): ${errTxt}`);
-  }
+  if (!res.ok) throw new Error(`Supabase RPC ${fnName} failed (${res.status}): ${await res.text()}`);
   const text = await res.text();
   return (text ? JSON.parse(text) : null) as T;
 }
@@ -29,10 +26,7 @@ export async function sbSelect<T>(env: Env, table: string, queryString = ""): Pr
     method: "GET",
     headers: sbHeaders(env),
   });
-  if (!res.ok) {
-    const errTxt = await res.text();
-    throw new Error(`Supabase SELECT ${table} failed (${res.status}): ${errTxt}`);
-  }
+  if (!res.ok) throw new Error(`Supabase SELECT ${table} failed (${res.status}): ${await res.text()}`);
   return (await res.json()) as T[];
 }
 
@@ -43,37 +37,24 @@ export async function sbInsert<T>(
   onConflict?: string
 ): Promise<T[]> {
   const qs = onConflict ? `?on_conflict=${encodeURIComponent(onConflict)}` : "";
-  const prefer = onConflict
-    ? "resolution=merge-duplicates,return=representation"
-    : "return=representation";
+  const prefer = onConflict ? "resolution=merge-duplicates,return=representation" : "return=representation";
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}${qs}`, {
     method: "POST",
     headers: sbHeaders(env, { Prefer: prefer }),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const errTxt = await res.text();
-    throw new Error(`Supabase INSERT ${table} failed (${res.status}): ${errTxt}`);
-  }
+  if (!res.ok) throw new Error(`Supabase INSERT ${table} failed (${res.status}): ${await res.text()}`);
   return (await res.json()) as T[];
 }
 
-export async function sbUpdate<T>(
-  env: Env,
-  table: string,
-  filterQuery: string,
-  payload: Record<string, unknown>
-): Promise<T[]> {
+export async function sbUpdate<T>(env: Env, table: string, filterQuery: string, payload: Record<string, unknown>): Promise<T[]> {
   const sep = filterQuery.startsWith("?") ? "" : "?";
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}${sep}${filterQuery}`, {
     method: "PATCH",
     headers: sbHeaders(env, { Prefer: "return=representation" }),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const errTxt = await res.text();
-    throw new Error(`Supabase UPDATE ${table} failed (${res.status}): ${errTxt}`);
-  }
+  if (!res.ok) throw new Error(`Supabase UPDATE ${table} failed (${res.status}): ${await res.text()}`);
   return (await res.json()) as T[];
 }
 

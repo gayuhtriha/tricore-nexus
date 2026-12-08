@@ -16,15 +16,9 @@ function unauthorizedResponse(reason: string): Response {
       ok: false,
       error: "UNAUTHORIZED",
       reason,
-      hint: "Provide valid X-Nexus-Timestamp (epoch ms within 300s) and X-Nexus-Signature = HMAC-SHA256(DEVICE_HMAC_SECRET, timestamp + '.' + rawBody), or valid X-Biolab-Token.",
+      hint: "Provide valid X-Nexus-Timestamp + X-Nexus-Signature (HMAC-SHA256) or X-Biolab-Token.",
     }),
-    {
-      status: 401,
-      headers: {
-        ...CORS_HEADERS,
-        "Content-Type": "application/json; charset=utf-8",
-      },
-    }
+    { status: 401, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
   );
 }
 
@@ -38,7 +32,6 @@ function finalizeResponse(resp: Response): Response {
 
 export const onRequest: PagesFunction<Env, any, NexusRequestData> = async (context) => {
   const { request, env } = context;
-
   if (request.method === "OPTIONS") {
     context.data.authMode = "OPTIONS";
     context.data.rawBody = "";
@@ -47,80 +40,51 @@ export const onRequest: PagesFunction<Env, any, NexusRequestData> = async (conte
 
   const url = new URL(request.url);
   const path = url.pathname;
-  const isWebSocketUpgrade = (request.headers.get("Upgrade") || "").toLowerCase() === "websocket";
+  const isWs = (request.headers.get("Upgrade") || "").toLowerCase() === "websocket";
 
   if (path.endsWith("/v1/r2-object")) {
     const key = url.searchParams.get("key") || "";
     const exp = url.searchParams.get("exp");
     const sig = url.searchParams.get("sig");
     if (exp && sig) {
-      const okUrl = await verifyR2UrlToken(env.DEVICE_HMAC_SECRET, request.method, key, exp, sig);
-      if (!okUrl) return unauthorizedResponse("INVALID_OR_EXPIRED_R2_SIGNED_URL");
+      if (!(await verifyR2UrlToken(env.DEVICE_HMAC_SECRET, request.method, key, exp, sig))) {
+        return unauthorizedResponse("INVALID_OR_EXPIRED_R2_SIGNED_URL");
+      }
       context.data.authMode = "SIGNED_URL";
       context.data.rawBody = "";
       return finalizeResponse(await context.next());
     }
-    if (request.method === "PUT") {
-      return unauthorizedResponse("PUT_R2_REQUIRES_SIGNED_UPLOAD_URL");
-    }
+    if (request.method === "PUT") return unauthorizedResponse("PUT_R2_REQUIRES_SIGNED_UPLOAD_URL");
   }
 
-  const tsHeaderCandidate = request.headers.get("X-Nexus-Timestamp");
-  const sigHeaderCandidate = request.headers.get("X-Nexus-Signature");
-  const hasExplicitHmacHeaders = Boolean(tsHeaderCandidate && sigHeaderCandidate);
+  const tsCand = request.headers.get("X-Nexus-Timestamp");
+  const sigCand = request.headers.get("X-Nexus-Signature");
+  const isDualRoute =
+    path.endsWith("/v1/biolab-sync") ||
+    path.endsWith("/v1/biolab-chat") ||
+    path.endsWith("/v1/biolab-live") ||
+    path.endsWith("/v1/push-notify") ||
+    path.endsWith("/v1/vault-admin");
 
-  if (
-    !hasExplicitHmacHeaders &&
-    (path.endsWith("/v1/biolab-sync") ||
-      path.endsWith("/v1/biolab-chat") ||
-      path.endsWith("/v1/biolab-live") ||
-      path.endsWith("/v1/push-notify") ||
-      path.endsWith("/v1/vault-admin"))
-  ) {
-    const headerBioToken = request.headers.get("X-Biolab-Token");
-    const queryBioToken = path.endsWith("/v1/biolab-live") ? url.searchParams.get("token") : null;
-    const candidateBioToken = headerBioToken || queryBioToken;
-
-    if (
-      candidateBioToken &&
-      env.BIOLAB_SYNC_TOKEN &&
-      timingSafeEqualStr(candidateBioToken.trim(), env.BIOLAB_SYNC_TOKEN)
-    ) {
+  if (!tsCand && !sigCand && isDualRoute) {
+    const bioTok = request.headers.get("X-Biolab-Token") || (path.endsWith("/v1/biolab-live") ? url.searchParams.get("token") : null);
+    if (bioTok && env.BIOLAB_SYNC_TOKEN && timingSafeEqualStr(bioTok.trim(), env.BIOLAB_SYNC_TOKEN)) {
       context.data.authMode = "BIOLAB_TOKEN";
-      const isBinaryUpload = url.searchParams.get("mode") === "upload_session";
-      context.data.rawBody =
-        request.method === "GET" || isWebSocketUpgrade || isBinaryUpload ? "" : await request.text();
+      const isBin = url.searchParams.get("mode") === "upload_session";
+      context.data.rawBody = request.method === "GET" || isWs || isBin ? "" : await request.text();
       return finalizeResponse(await context.next());
     }
   }
 
-  const rawBody =
-    request.method === "GET" || request.method === "HEAD" || isWebSocketUpgrade
-      ? ""
-      : await request.text();
-
-  const allowQueryHmac =
-    request.method === "GET" &&
-    (path.endsWith("/v1/bootstrap-packet") || path.endsWith("/v1/biolab-live"));
-
-  const tsHeader = tsHeaderCandidate || (allowQueryHmac ? url.searchParams.get("ts") : null);
-  const sigHeader = sigHeaderCandidate || (allowQueryHmac ? url.searchParams.get("sig") : null);
+  const rawBody = request.method === "GET" || request.method === "HEAD" || isWs ? "" : await request.text();
+  const allowQueryHmac = request.method === "GET" && (path.endsWith("/v1/bootstrap-packet") || path.endsWith("/v1/biolab-live"));
+  const tsHeader = tsCand || (allowQueryHmac ? url.searchParams.get("ts") : null);
+  const sigHeader = sigCand || (allowQueryHmac ? url.searchParams.get("sig") : null);
 
   const check = await verifyNexusHmac(env.DEVICE_HMAC_SECRET, tsHeader, sigHeader, rawBody, 300_000);
   if (!check.ok) {
-    const headerBioToken = request.headers.get("X-Biolab-Token");
-    const queryBioToken = path.endsWith("/v1/biolab-live") ? url.searchParams.get("token") : null;
-    const candidateBioToken = headerBioToken || queryBioToken;
-    if (
-      candidateBioToken &&
-      env.BIOLAB_SYNC_TOKEN &&
-      (path.endsWith("/v1/biolab-sync") ||
-        path.endsWith("/v1/biolab-chat") ||
-        path.endsWith("/v1/biolab-live") ||
-        path.endsWith("/v1/push-notify") ||
-        path.endsWith("/v1/vault-admin")) &&
-      timingSafeEqualStr(candidateBioToken.trim(), env.BIOLAB_SYNC_TOKEN)
-    ) {
+    const bioTok = request.headers.get("X-Biolab-Token") || (path.endsWith("/v1/biolab-live") ? url.searchParams.get("token") : null);
+    if (bioTok && env.BIOLAB_SYNC_TOKEN && isDualRoute && timingSafeEqualStr(bioTok.trim(), env.BIOLAB_SYNC_TOKEN)) {
       context.data.authMode = "BIOLAB_TOKEN";
       context.data.rawBody = rawBody;
       return finalizeResponse(await context.next());
