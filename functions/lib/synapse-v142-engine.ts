@@ -1098,11 +1098,17 @@ export async function loadContext150(
 
   // Build deterministic STATIC canonical habits + top active vault notes (byte-identical across consecutive turns!)
   const staticHabitEntries: Array<{ text: string; sortKey: string }> = [];
+  const activeQaDynamicLines: string[] = [];
   const seenKeys = new Set<string>();
 
   for (const h of habits) {
     const raw = String(h.rule_statement || "");
-    if (!raw || /deep_layers|logger|6\+1 blok/i.test(raw) || isQaProbeText160(raw)) continue;
+    if (!raw || /deep_layers|logger|6\+1 blok/i.test(raw)) continue;
+    if (isQaProbeText160(raw)) {
+      const qMeta = parseHabitMeta150(raw);
+      if (qMeta.cleanFact) activeQaDynamicLines.push(`- [${h.domain_scope || "GLOBAL"} · Probe Aktif] ${qMeta.cleanFact}`);
+      continue;
+    }
     const meta = parseHabitMeta150(raw);
     if (!meta.cleanFact) continue;
     const canonTopic = meta.topicKey ? canonicalizeTopicKey150(meta.topicKey, meta.cleanFact) : null;
@@ -1131,7 +1137,7 @@ export async function loadContext150(
   }
 
   // Dynamic turn additions: Optimistic KV (<10 min) + query-specific semantic pgvector hits not already in static block + working buffer
-  const dynamicLines: string[] = [];
+  const dynamicLines: string[] = [...activeQaDynamicLines];
   if (kvOptimistic) {
     try {
       const optList = JSON.parse(kvOptimistic) as Array<{ topicKey: string; scope: string; fact: string; ts: number }>;

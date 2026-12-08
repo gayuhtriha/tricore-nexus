@@ -1,4 +1,4 @@
-name: Deploy TriCore Nexus Pages & Precision Cron v1.6.0
+name: Deploy TriCore Nexus Pages, Precision Cron & BioLab Edge v1.6.0
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Resolve Account ID and Deploy Cloudflare Pages + Precision Cron Worker
+      - name: Resolve Account ID and Deploy All 3 Cloudflare Edge Services (v1.6.0)
         env:
           CF_TOK_O: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_TOK_A: ${{ secrets.CLAUDFLARE_API_TOKEN }}
@@ -54,7 +54,11 @@ jobs:
                 .catch(e => { console.error(e); process.exit(1); });
             ')
           fi
-          echo "Deploying Backend v1.6.0 to Cloudflare Pages project: tricore-nexus..."
+          echo "1/3 Deploying Backend v1.6.0 to Cloudflare Pages project: tricore-nexus..."
           npx wrangler pages deploy public --project-name=tricore-nexus --branch=main --commit-dirty=true
-          echo "Deploying Precision Cron Worker v1.6.0: tricore-nexus-cron..."
+          echo "2/3 Deploying Precision Cron Worker v1.6.0: tricore-nexus-cron..."
           (cd cron-worker && npx wrangler deploy)
+          if [ -d ".biolab-edge-release/dist" ]; then
+            echo "3/3 Deploying Gayuh BioLab Edge v1.6.0 to Cloudflare Pages project: gayuh-biolab..."
+            (cd .biolab-edge-release && npx wrangler pages deploy dist --project-name=gayuh-biolab --branch=main --commit-dirty=true)
+          fi

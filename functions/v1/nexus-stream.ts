@@ -208,8 +208,8 @@ Hasilkan JSON murni TANPA teks di luar JSON dengan struktur persis:
   "diff_headers": ["Aspek", "Opsi A / Lama", "Rekomendasi Nexus"],
   "diff_rows": [["Biaya / Beban", "...", "..."], ["Ketahanan", "...", "..."]],
   "copy_label": "Konfigurasi / Snippet Siap Pakai",
-  "copy_content": "{...kode atau perintah ringkas...}",
-  "deep_markdown": "Analisis arsitektur mendalam, perhitungan konkret, dan langkah eksekusi lengkap dalam Bahasa Indonesia.",
+  "copy_content": "Snippet konfigurasi ringkas maksimal 140 karakter",
+  "deep_markdown": "Analisis teknis tajam, angka konkret, dan 3 langkah eksekusi padat (maksimal 110 kata) dalam Bahasa Indonesia.",
   "visual_prompt": "Detailed English visual prompt for dark obsidian architectural/storyboard illustration, clean composition, no text watermarks",
   "structured_data": {},
   "proposed_habit_rule": ""
@@ -231,9 +231,9 @@ Berikan tepat 3 poin verifikasi/trade-off tajam dalam Bahasa Indonesia (maksimal
       const criticUser = `KONTEKS:\n${contextDigest}\n\nINPUT PENGGUNA:\n${shieldedInput}`;
 
       const [leadOut, criticOut] = await Promise.all([
-        callCognitiveModel(env, roster.lead, leadSystem, leadUser, 1100, r2Attachment),
+        callCognitiveModel(env, roster.lead, leadSystem, leadUser, 900, r2Attachment),
         isComplex
-          ? callCognitiveModel(env, roster.critic, criticSystem, criticUser, 340, r2Attachment)
+          ? callCognitiveModel(env, roster.critic, criticSystem, criticUser, 260, r2Attachment)
           : Promise.resolve(null),
       ]);
 

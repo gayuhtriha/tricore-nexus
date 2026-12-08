@@ -164,6 +164,8 @@ export async function resolveCouncilRoster(
   };
 
   const lead =
+    candidates.find((c) => c.model_id === "gpt-6-luna") ??
+    candidates.find((c) => c.provider === "openai") ??
     candidates.find((c) => c.provider === "claude") ??
     candidates[0] ??
     workersFallback;
