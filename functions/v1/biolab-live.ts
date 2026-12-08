@@ -1,6 +1,7 @@
 import {
-  extractAndPersistMemory143,
-  runChatTurn142,
+  recordWorkingTurnKv150,
+  runChatTurn150,
+  runEpistemicMemoryLifecycle150,
   type V142Env,
   type V142ReqData,
 } from "../lib/synapse-v142-engine";
@@ -8,7 +9,7 @@ import {
 export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (context) => {
   const { request, env } = context;
   if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
-    return Response.json({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.4.3", version: "1.4.3" });
+    return Response.json({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.5.0", version: "1.5.0" });
   }
 
   const pair = new WebSocketPair();
@@ -24,7 +25,7 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
   send({
     type: "SESSION_READY",
     session_id: "ws_" + Date.now(),
-    protocol: "wss-nexus-synapse-v1.4.3",
+    protocol: "wss-nexus-synapse-v1.5.0",
     direct_mode: true,
     readiness_index: 87,
     biolab_metric_date: null,
@@ -67,8 +68,19 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
       (async () => {
         try {
-          send({ type: "TURN_ACK", turn_id: turnId, trace_id: "ws_" + Date.now(), stream_model: sessionModel, server_ts: Date.now() });
-          const out = await runChatTurn142(env, {
+          const traceId = "ws_" + Date.now();
+          send({ type: "TURN_ACK", turn_id: turnId, trace_id: traceId, stream_model: sessionModel, server_ts: Date.now() });
+
+          const memPromise =
+            surf !== "incognito_zero_pii"
+              ? runEpistemicMemoryLifecycle150(env, q, traceId, srcMod).catch(() => ({
+                  saved: false,
+                  opSummary: [] as string[],
+                  facts: [] as string[],
+                }))
+              : Promise.resolve({ saved: false, opSummary: [] as string[], facts: [] as string[] });
+
+          const out = await runChatTurn150(env, {
             prompt: q,
             preferredModel: msg.preferred_model || msg.model_id || sessionModel,
             surface: surf,
@@ -76,6 +88,13 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             extraContext: msg.extra_context || null,
             history: Array.isArray(msg.history) && msg.history.length > 0 ? msg.history : history,
           });
+
+          const raced = await Promise.race([
+            memPromise,
+            new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 380)),
+          ]);
+          const memDone = "timeout" in raced ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] } : raced;
+
           history.push({ role: "user", content: q }, { role: "assistant", content: out.answer });
           if (history.length > 14) history.splice(0, history.length - 14);
 
@@ -83,12 +102,15 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
           send({
             type: "TURN_DONE",
             turn_id: turnId,
-            trace_id: "ws_" + Date.now(),
+            trace_id: traceId,
             answer: out.answer,
             tts_summary: out.tts_summary,
+            visual_blocks: out.visual_blocks,
             lead_model: out.lead_model,
             routed_tier: out.routed_tier,
             zero_pii_firewall: out.zero_pii_firewall,
+            memory_saved: memDone.saved,
+            memory_ops: memDone.opSummary,
             verified: true,
             badge: out.lead_model,
             prompt_tokens: out.prompt_tokens,
@@ -97,12 +119,12 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             latency_ms: out.latency_ms,
           });
 
-          // CRITICAL: Keep Worker isolate alive via context.waitUntil even after Android closes WS on TURN_DONE!
-          if (surf !== "incognito_zero_pii") {
-            const memPromise = extractAndPersistMemory143(env, q, out.answer, "ws_" + Date.now(), srcMod).catch(() => {});
-            if (typeof context.waitUntil === "function") context.waitUntil(memPromise);
-            else await memPromise;
-          }
+          const afterCloseTasks = Promise.allSettled([
+            memPromise,
+            !out.zero_pii_firewall ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve(),
+          ]);
+          if (typeof context.waitUntil === "function") context.waitUntil(afterCloseTasks);
+          else await afterCloseTasks;
         } catch (e: any) {
           send({ type: "ERROR", turn_id: turnId, code: "WS_ERR", message: e?.message || "Gangguan koneksi AI." });
         }

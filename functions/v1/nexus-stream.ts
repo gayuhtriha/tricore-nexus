@@ -1,3 +1,4 @@
+import { CLEAN_DNA_142, runEpistemicMemoryLifecycle150 } from "../lib/synapse-v142-engine";
 import {
   callCognitiveModel,
   classifyCategoryAndDomain,
@@ -93,8 +94,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
         env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT"),
       ]);
 
-      let coreDnaText =
-        "Gaya eksekutif super ringkas (<60 kata di permukaan, detail teknis di lipatan). Utamakan modularitas, zero-maintenance, free-tier, tanpa vendor lock-in.";
+      let coreDnaText = CLEAN_DNA_142;
       if (kvDnaRaw) {
         try {
           const parsedDna = JSON.parse(kvDnaRaw) as { dna_markdown?: string };
