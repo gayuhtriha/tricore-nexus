@@ -1,0 +1,54 @@
+name: Deploy TriCore Nexus to Cloudflare Pages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Resolve Account ID and Deploy Cloudflare Pages Functions
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACC_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -e
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Secret CLOUDFLARE_API_TOKEN belum disetel di Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          if [ -n "$CF_ACC_SECRET" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$CF_ACC_SECRET"
+          else
+            export CLOUDFLARE_ACCOUNT_ID=$(node -e '
+              fetch("https://api.cloudflare.com/client/v4/accounts", {
+                headers: { Authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN }
+              })
+                .then(r => r.json())
+                .then(d => {
+                  const id = d && Array.isArray(d.result) && d.result[0] && d.result[0].id;
+                  if (!id) {
+                    console.error("Gagal membaca Cloudflare Account ID:", JSON.stringify(d));
+                    process.exit(1);
+                  }
+                  process.stdout.write(id);
+                })
+                .catch(e => { console.error(e); process.exit(1); });
+            ')
+          fi
+          echo "Deploying v1.4.2 to Cloudflare Pages project: tricore-nexus..."
+          npx wrangler pages deploy public --project-name=tricore-nexus --branch=main --commit-dirty=true

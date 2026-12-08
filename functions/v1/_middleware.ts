@@ -11,7 +11,7 @@ export const CORS_HEADERS: Record<string, string> = {
 
 function unauthorized(reason: string): Response {
   return new Response(
-    JSON.stringify({ ok: false, error: "UNAUTHORIZED", reason }),
+    JSON.stringify({ ok: false, error: "UNAUTHORIZED", reason, version: "1.4.2" }),
     { status: 401, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
   );
 }
@@ -36,6 +36,14 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
   const path = url.pathname;
   const isWs = (request.headers.get("Upgrade") || "").toLowerCase() === "websocket";
 
+  // Safe zero-PII protocol/version ping for non-WebSocket GET /v1/biolab-live
+  if (request.method === "GET" && !isWs && path.endsWith("/v1/biolab-live")) {
+    return new Response(
+      JSON.stringify({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.4.2", version: "1.4.2" }),
+      { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
+    );
+  }
+
   if (path.endsWith("/v1/r2-object")) {
     const key = url.searchParams.get("key") || "";
     const exp = url.searchParams.get("exp");
@@ -51,7 +59,7 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
     if (request.method === "PUT") return unauthorized("PUT_R2_REQUIRES_SIGNED_UPLOAD_URL");
   }
 
-  // CRITICAL FIX: Always read via request.clone().text() so downstream routes calling request.json() NEVER get an empty body!
+  // Non-draining body clone so downstream request.json() / request.text() never fails!
   const isBinUpload = url.searchParams.get("mode") === "upload_session";
   const rawBody =
     request.method === "GET" || request.method === "HEAD" || isWs || isBinUpload
@@ -71,7 +79,6 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
     }
   }
 
-  // Dual-Auth fallback to X-Biolab-Token / Bearer / ?token=
   const authBearer = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
   const bioCand = request.headers.get("X-Biolab-Token") || url.searchParams.get("token") || authBearer;
   if (bioCand && env.BIOLAB_SYNC_TOKEN && timingSafeEq142(bioCand.trim(), env.BIOLAB_SYNC_TOKEN)) {
