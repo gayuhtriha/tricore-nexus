@@ -448,7 +448,7 @@ async function trySingleFrontierCall161(
           body: JSON.stringify({
             model: model.model_id,
             max_tokens: maxTokens,
-            temperature: 0.25,
+            output_config: { effort: "low" },
             system: sysField,
             messages: [{ role: "user", content: userContent }],
           }),

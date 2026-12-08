@@ -1541,6 +1541,7 @@ async function callOneModel142(
           body: JSON.stringify({
             model: cand.model_id,
             max_tokens: maxTokens,
+            output_config: { effort: "low" },
             system: systemBlocks,
             messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
           }),
@@ -2224,19 +2225,19 @@ export async function syncSystemEntitiesAndModels161(env: V142Env): Promise<{
   const entitySpecs = [
     {
       entity_slug: "tricore-nexus",
-      entity_type: "CLOUD_BACKEND",
+      entity_type: "APP_PROJECT",
       architecture_map:
         "TriCore Nexus Cloud v1.6.1 (tricore-nexus.pages.dev + tricore-nexus-cron.gayuhtri.workers.dev): backend kedaulatan pribadi single-tenant di Cloudflare Pages/Workers, R2 VAULT_R2 (prefix lock uploads/ & artifacts/), KV NEXUS_KV (2-layer deterministic prompt cache 83-94%), HMAC-SHA256 timing-safe auth, dan Supabase pgvector 1024-d bge-m3.",
     },
     {
       entity_slug: "nexus-synapse-android",
-      entity_type: "ANDROID_APP",
+      entity_type: "APP_PROJECT",
       architecture_map:
         "Nexus Synapse v1.1.0 (id.gayuh.nexus.synapse, Jetpack Compose): aplikasi asisten AI harian utama pengganti ChatGPT/Claude/Gemini dengan pemilih 5 model Frontier + Sidang 3-Cortex 2-tahap, AST Markdown native, kartu visual dinamis, Brankas Memori Global CRUD in-app, Mode Tanpa Memori (Incognito), dan Live Voice.",
     },
     {
       entity_slug: "gayuh-health-android",
-      entity_type: "ANDROID_APP",
+      entity_type: "HEALTH_DOMAIN",
       architecture_map:
         "Gayuh Health v1.8.0 (id.gayuh.biolab.sovereign) & Gayuh BioLab Edge v1.6.1 (gayuh-biolab.pages.dev): dashboard fisiologi kedaulatan pribadi berbasis Garmin Forerunner 965 (69+ hari longitudinal HRV, RHR, tidur, ACWR, kecerdasan intermiten tenis cooldown 26,6 jam, prediksi 10K Riegel, 10 pola FDR, detektor silent overreaching, ekstraktor foto/PDF Lab MCU, dan Wawasan AI lintas-aplikasi).",
     },
@@ -2680,6 +2681,7 @@ async function streamFromSingleCandidate160(
         model: cand.model_id,
         max_tokens: maxTokens,
         stream: true,
+        output_config: { effort: "low" },
         system: systemBlocks,
         messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
       }),
