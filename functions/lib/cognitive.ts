@@ -264,7 +264,14 @@ export async function resolveCouncilRoster(
       (c) =>
         c.model_id !== crossProviderCritic.model_id &&
         c.model_id !== lead.model_id &&
+        c.provider !== lead.provider &&
         (c.provider === "claude" || c.provider === "openai")
+    ),
+    ...candidates.filter(
+      (c) =>
+        c.model_id !== crossProviderCritic.model_id &&
+        c.model_id !== lead.model_id &&
+        c.provider === lead.provider
     ),
     ...candidates.filter(
       (c) => c.model_id !== crossProviderCritic.model_id && c.model_id !== lead.model_id && c.provider === "gemini"
@@ -454,7 +461,7 @@ async function trySingleFrontierCall161(
           }),
         });
         if (resp.ok || (resp.status !== 429 && resp.status !== 500 && resp.status !== 529)) break;
-        await new Promise((r) => setTimeout(r, 320));
+        await new Promise((r) => setTimeout(r, 1100));
       }
       if (!resp) return null;
       await recordProviderRateState(env, "claude", resp.headers, resp.status);

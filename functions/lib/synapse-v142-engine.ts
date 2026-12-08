@@ -1743,7 +1743,7 @@ export async function runEpistemicMemoryLifecycle150(
           content_hash: await sha256Hex142(`EP150:${dateIso}:${cleanEp}`),
           is_active: true,
           embedding_version: "bge-m3-v1",
-          entity_embedding: vecStr,
+          embedding: vecStr,
         },
         "content_hash"
       ).catch(() => {});
@@ -2267,7 +2267,7 @@ export async function syncSystemEntitiesAndModels161(env: V142Env): Promise<{
         entity_slug: es.entity_slug,
         entity_type: es.entity_type,
         architecture_map: es.architecture_map,
-        embedding: vecStr,
+        entity_embedding: vecStr,
         last_touched_at: nowIso,
       },
       "entity_slug"
