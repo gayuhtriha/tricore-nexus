@@ -14,7 +14,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   if (!prompt) {
     return Response.json(
-      { ok: false, error: "EMPTY_PROMPT", version: "1.6.0", received_keys: Object.keys(body || {}) },
+      { ok: false, error: "EMPTY_PROMPT", version: "1.6.1", received_keys: Object.keys(body || {}) },
       { status: 400 }
     );
   }
@@ -23,7 +23,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const traceId = "nx_" + Array.from(traceBytes).map((b) => b.toString(16).padStart(2, "0")).join("");
   const srcMod = body.source === "voice" ? "voice" : "text";
   const surf = String(body.surface || "nexus_synapse");
-  const r2Key = body.r2_key || body.r2_source_key || null;
+  const r2Key = body.r2_key || body.r2_source_key || body.r2_object_key || null;
 
   const memPromise =
     surf !== "incognito_zero_pii"
@@ -57,7 +57,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       critic_model: out.routed_tier.toLowerCase(),
       event_status: "OK",
       latency_ms: out.latency_ms,
-      summary: `[v1.6.0${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
+      summary: `[v1.6.1${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
       resolved: true,
     }),
   ]);

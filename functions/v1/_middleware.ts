@@ -12,7 +12,7 @@ export const CORS_HEADERS: Record<string, string> = {
 
 function unauthorized(reason: string): Response {
   return new Response(
-    JSON.stringify({ ok: false, error: "UNAUTHORIZED", reason, version: "1.6.0" }),
+    JSON.stringify({ ok: false, error: "UNAUTHORIZED", reason, version: "1.6.1" }),
     { status: 401, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
   );
 }
@@ -26,7 +26,7 @@ function forbiddenPrefix(method: string): Response {
       ok: false,
       error: "FORBIDDEN_R2_PREFIX",
       reason: "Endpoint /v1/r2-object hanya mengizinkan prefix uploads/ dan artifacts/.",
-      version: "1.6.0",
+      version: "1.6.1",
     }),
     { status: 403, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
   );
@@ -55,7 +55,7 @@ export const onRequest: PagesFunction<V142Env, any, V142ReqData> = async (contex
   // Safe zero-PII protocol/version ping for non-WebSocket GET /v1/biolab-live
   if (request.method === "GET" && !isWs && path.endsWith("/v1/biolab-live")) {
     return new Response(
-      JSON.stringify({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.6.0", version: "1.6.0" }),
+      JSON.stringify({ ok: true, endpoint: "/v1/biolab-live", protocol: "wss-nexus-synapse-v1.6.1", version: "1.6.1" }),
       { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" } }
     );
   }

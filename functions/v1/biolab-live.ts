@@ -12,8 +12,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
     return Response.json({
       ok: true,
       endpoint: "/v1/biolab-live",
-      protocol: "wss-nexus-synapse-v1.6.0",
-      version: "1.6.0",
+      protocol: "wss-nexus-synapse-v1.6.1",
+      version: "1.6.1",
     });
   }
 
@@ -49,8 +49,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
   send({
     type: "SESSION_READY",
     session_id: "ws_" + Date.now(),
-    protocol: "wss-nexus-synapse-v1.6.0",
-    version: "1.6.0",
+    protocol: "wss-nexus-synapse-v1.6.1",
+    version: "1.6.1",
     direct_mode: true,
     readiness_index: liveReadiness,
     biolab_metric_date: liveMetricDate,
@@ -135,7 +135,7 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
       const srcMod = msg.source === "voice" ? "voice" : "text";
       const surf = String(msg.surface || (msg.segment ? "gayuh_health" : sessionSurface));
-      const r2Key = msg.r2_key || msg.r2_source_key || null;
+      const r2Key = msg.r2_key || msg.r2_source_key || msg.r2_object_key || null;
 
       (async () => {
         try {
@@ -205,7 +205,7 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             type: "TURN_DONE",
             turn_id: turnId,
             trace_id: traceId,
-            version: "1.6.0",
+            version: "1.6.1",
             answer: out.answer,
             tts_summary: out.tts_summary,
             visual_blocks: out.visual_blocks,

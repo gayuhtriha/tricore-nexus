@@ -274,7 +274,7 @@ export function detectR2KeyFromInputs160(inputs: {
     return String(inputs.r2Key).trim();
   }
   const combined = `${inputs.extraContext || ""}\n${inputs.prompt || ""}`;
-  const m = combined.match(/(?:R2_OBJECT_KEY=|r2_source_key=|r2_key=|\[R2:)\s*((?:uploads|artifacts)\/[A-Za-z0-9._\-\/]+)/i);
+  const m = combined.match(/(?:R2_OBJECT_KEY=|r2_object_key=|r2_source_key=|r2_key=|\[R2:)\s*((?:uploads|artifacts)\/[A-Za-z0-9._\-\/]+)/i);
   if (m?.[1] && isAllowedPublicR2Key160(m[1])) {
     return m[1].trim();
   }

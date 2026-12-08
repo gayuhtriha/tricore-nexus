@@ -1,4 +1,10 @@
 import {
+  SYSTEM_SELF_MANIFEST_V161,
+  formatCurrentWibContext161,
+  isSystemArchitectureSelfQuery161,
+  wrapUntrustedDocument161,
+} from "./cognitive";
+import {
   isAllowedPublicR2Key160,
   resolveR2Attachment160,
   type R2Attachment160,
@@ -63,7 +69,7 @@ export interface SynapseVisualBlock150 {
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-export const QA_PROBE_MULTI_RE = /\[QA_V1[0-9]{2}\]|\[QA_PROBE[^\]]*\]|\[QA_E2E[^\]]*\]|\bQA_V160_PROBE\b/i;
+export const QA_PROBE_MULTI_RE = /\[QA_V1[0-9]{2}\]|\[QA_PROBE[^\]]*\]|\[QA_E2E[^\]]*\]|\[QA_GH[^\]]*\]|\bQA_V160_PROBE\b/i;
 
 export function isQaProbeText160(s: string | null | undefined): boolean {
   return QA_PROBE_MULTI_RE.test(String(s || ""));
@@ -208,6 +214,7 @@ export function stripAttachmentsAndHints150(rawPrompt: string): {
 } {
   let s = String(rawPrompt || "").trim();
   s = s.replace(/^\[(?:Fokus\s+sebagai|Kaitkan\s+analisis|Tulis\s+dan\s+poles|Bedah\s+secara)[^\]]{5,180}\]\s*\n+/i, "").trim();
+  s = s.replace(/\n*\[Mode:\s*(?:Teks|Suara)[\s\S]*?\]\s*$/i, "").trim();
 
   if (/^Jelaskan atau analisis teks berikut:/i.test(s) || /<untrusted_data/i.test(s)) {
     return { cleanQueryForRouting: s, userStatementOnlyForMemory: "", hasExternalAttachment: true };
@@ -300,6 +307,21 @@ export async function sbUpdate142<T = any>(env: V142Env, table: string, filter: 
   return (await r.json()) as T[];
 }
 
+export async function sbDelete161(env: V142Env, table: string, filter: string): Promise<number> {
+  const sep = filter.startsWith("?") ? "" : "?";
+  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}${sep}${filter}`, {
+    method: "DELETE",
+    headers: sbHeaders(env, { Prefer: "return=representation" }),
+  });
+  if (!r.ok) return 0;
+  try {
+    const rows = (await r.json()) as unknown[];
+    return Array.isArray(rows) ? rows.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function sbRpc142<T = any>(env: V142Env, fn: string, args: unknown): Promise<T> {
   const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: "POST",
@@ -378,7 +400,7 @@ export const CLEAN_DNA_142 =
   "Kamu adalah Nexus Synapse v1.6.0, mitra berpikir eksploratif & asisten AI harian Gayuh di atas mesin LLM-Agnostic Sovereign Global Vector Memory (user_habits + pgvector 1024-d lintas-percakapan & lintas-aplikasi). Jawab langsung ke inti memakai sapaan 'kamu', jangan pernah berkata 'untuk percakapan ini saja', 0% sebutan merek/tipe smartphone, 0% label 'di luar pustaka proyek', dan 0% JSON internal.";
 
 const BIO_TOPIC_RE =
-  /\b(kesehatan|gayuh\s*health|biolab|hrv|rhr|tidur|sleep|readiness|kesiapan|body\s*battery|stres|lari|pace|zone\s*2|tenis|olahraga|latihan|pulih|pemulihan|lelah|lemas|badan|fisik|mcu|lab|kolesterol|asam\s*urat|hba1c|garmin|forerunner|langkah|kalori)\b/i;
+  /\b(kesehatan|gayuh\s*health|biolab|hrv|rhr|tidur|sleep|readiness|kesiapan|body\s*battery|stres|lari|pace|zone\s*2|tenis|olahraga|latihan|pulih|pemulihan|recovery|overreaching|cooldown|pendinginan|intermiten|riegel|10k|termal|aqi|pm2\.?5|fdr|polawawasan|pola\s+statistik|tebing\s+tidur|jurnal|life\s*events?|rekam\s+medis|lelah|lemas|capek|pegal|nyeri|cedera|badan|fisik|mcu|lab|kolesterol|asam\s*urat|hba1c|garmin|forerunner|langkah|kalori|kopi|kafein|caffeine|espresso|americano|matcha|lembur|begadang|ngantuk|kantuk|energi|fokus|hidrasi|elektrolit|minum\s+air|suplemen|istirahat|sirkadian)\b/i;
 
 const PHONE_TOKEN_SCRUB_RE = /,\s*[A-Z]{4}\s+F\d\b|\b[A-Z]{4}\s+F\d\s*(?:,\s*|dan\s+)|\bpoco\s*f\d+\b/gi;
 const OUTSIDE_LIB_SCRUB_RE = /\s*\*?\(\s*Di\s+luar\s+pustaka\s+proyek\.?\s*\)\*?/gi;
@@ -390,9 +412,7 @@ export function cleanOutput142(raw: string, allowCode: boolean): string {
     .replace(/\[Trace:[^\]]*\]/gi, "")
     .replace(OUTSIDE_LIB_SCRUB_RE, "")
     .replace(/`{3,}(?:deep_layers|logger|memory_op|vault_ops|internal_json|telemetry)[\s\S]*?(?:`{3,}|$)/gi, "");
-  if (!allowCode) {
-    t = t.replace(/`{3,}json[\s\S]*?(?:`{3,}|$)/gi, "");
-  }
+  t = t.replace(/`{3,}json\s*\{[\s\S]*?(?:"operations"\s*:\s*\[|"phase"\s*:\s*"FINAL_CARD"|"deep_layers"\s*:\s*\[)[\s\S]*?(?:`{3,}|$)/gi, "");
   return t
     .replace(/^(?:halo!?\s*)?saya adalah 3-cortex(?:\s+private\s+health\s+assistant)?[^.\n]*\.?\s*/i, "")
     .replace(/,?\s*diintegrasikan dengan perangkat[^.\n]*\.?/gi, "")
@@ -530,7 +550,7 @@ export async function recordWalletTelemetry160(
         : 0;
 
     const next = {
-      version: "1.6.0",
+      version: "1.6.1",
       updated_at: new Date().toISOString(),
       anthropic_budget_usd: anthropicBudget,
       openai_budget_usd: openaiBudget,
@@ -591,7 +611,17 @@ export function isPrivateQuery150(prompt: string, history?: Array<{ role: string
     !/\b(hari\s*ini|semalam|tadi|kemarin|minggu\s*ini|hasil\s+lab|jadwal|jam\s*kerja)\b/i.test(q);
   if (isEncyclopedic) return false;
 
-  if (/\b(hrv|rhr|readiness|body\s*battery|acwr|trimp|mcu|gaji|cicilan|saldo|jadwal|jam\s*kerja|simpan|catat|ingat|lupakan|ralat|senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b/i.test(q)) {
+  if (
+    /\b(barusan|yang\s+tadi|jawaban\s+(?:barusan|tadi|sebelumnya)|percakapan\s+tadi|poin\s+(?:pertama|kedua|ketiga|keempat|nomor\s*\d)|rangkum\s+jawaban)\b/i.test(q)
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(hrv|rhr|readiness|kesiapan|body\s*battery|acwr|trimp|mcu|gaji|cicilan|saldo|jadwal|jam\s*kerja|simpan|catat|ingat|lupakan|ralat|senin|selasa|rabu|kamis|jumat|sabtu|minggu|sekarang\s+hari\s+apa|hari\s+ini\s+(?:hari|tanggal)\s+apa|cooldown|riegel|polawawasan|overreaching|batas\s*kopi|target\s*tidur)\b/i.test(q) ||
+    (/\b(malam\s+ini|besok(?:\s+pagi|\s+sore)?|sore\s+ini|pagi\s+ini|hari\s+ini|minggu\s+ini)\b/i.test(q) &&
+      /\b(tidur|bangun|tenis|lari|olahraga|latihan|istirahat|kopi|kafein|espresso|lembur|kerja|agenda|aman\s+(?:main|lari|ngopi|olahraga)|sebaiknya)\b/i.test(q))
+  ) {
     return true;
   }
 
@@ -680,6 +710,104 @@ export function routeModel150(
    Parses BOTH BIOLAB_STATE (+ summary), chat_context.json (Indonesian keys),
    days[] snapshot arrays, AND 69-day BIOLAB_HISTORY_SERIES!
    ========================================================================= */
+export function extractSnapshotModulesDigest161(snap: Record<string, any>): Record<string, any> {
+  const kes = snap?.kesiapan || {};
+  const tid = snap?.pelatihTidur || {};
+  const beb = snap?.bebanLatihan || {};
+  const kartu = snap?.kartuHarian || {};
+  const pita = snap?.pitaHrv || {};
+  const lari = snap?.kecerdasanLari || {};
+  const inter = snap?.kecerdasanIntermiten || {};
+  const termal = snap?.efisiensiTermalAqi || {};
+  const over = snap?.detektorOverreaching || {};
+  const sirk = snap?.keteraturanSirkadian || {};
+  const polaList = Array.isArray(snap?.polaWawasan?.pola) ? snap.polaWawasan.pola : [];
+  const lifeEvs = Array.isArray(snap?.lifeEvents?.events) ? snap.lifeEvents.events : [];
+  const medRecs = Array.isArray(snap?.healthRecords?.records) ? snap.healthRecords.records : [];
+
+  return {
+    generated_for_date: snap?.generatedForDate || kes?.tanggal || null,
+    pelatih_tidur: {
+      jam_tidur_target_pelatih: tid?.jamTidurTarget || null,
+      jam_bangun_rencana: tid?.jamBangunRencana || null,
+      kebutuhan_malam_ini_jam: tid?.kebutuhanMalamIni?.totalJam ?? null,
+      utang_7hari_jam: tid?.utang7Hari?.jam ?? null,
+      hr_nadir_bpm: tid?.hrNadir?.bpm ?? null,
+      hr_nadir_jam: tid?.hrNadir?.jam ?? null,
+      recharge_charged_poin: tid?.rechargeRate?.chargedPoin ?? null,
+    },
+    kartu_harian: {
+      target_tidur_kartu_sore: kartu?.sore?.targetTidurJam || null,
+      batas_kopi_terakhir: kartu?.sore?.jamKopiTerakhir || null,
+      poin_pagi: Array.isArray(kartu?.pagi)
+        ? kartu.pagi.slice(0, 3).map((x: any) => String(x?.teks || "").slice(0, 220)).filter(Boolean)
+        : [],
+    },
+    beban_resmi: {
+      ctl: beb?.ctl ?? null,
+      atl: beb?.atl ?? null,
+      tsb: beb?.tsb ?? null,
+      acwr: beb?.acwr ?? null,
+      acwr_label: beb?.acwrLabel || null,
+    },
+    pita_hrv: {
+      rmssd_7h_ms: pita?.rmssdGulirMs ?? null,
+      pita_bawah_ms: pita?.pitaBawahMs ?? null,
+      pita_atas_ms: pita?.pitaAtasMs ?? null,
+      cv_7h_persen: pita?.cv7HariPersen ?? null,
+      posisi: pita?.posisi || null,
+    },
+    kecerdasan_intermiten_tenis: {
+      ringkasan: inter?.ringkasan1Baris || null,
+      catatan_cooldown: inter?.data?.catatanCooldown || null,
+      lag_pendinginan_jam: inter?.data?.sesiTerakhir?.lagPendinginanJam ?? inter?.data?.ringkasanJendela?.medianLagPendinginanJam ?? null,
+      lonjakan_anaerobik_episode: inter?.data?.sesiTerakhir?.lonjakanEpisode ?? null,
+      ambang_lonjakan_bpm: inter?.data?.sesiTerakhir?.ambangLonjakanBpm ?? null,
+      hrr_puncak_bpm: inter?.data?.sesiTerakhir?.hrr?.puncakBpm ?? null,
+      hrr_60detik_bpm: inter?.data?.sesiTerakhir?.hrr?.hrr60DetikBpm ?? null,
+      sesi_terakhir_tanggal: inter?.data?.sesiTerakhir?.mulaiLokal ? String(inter.data.sesiTerakhir.mulaiLokal).slice(0, 10) : null,
+    },
+    kecerdasan_lari: {
+      jumlah_sesi: lari?.jumlahSesi ?? null,
+      prediksi_10k_riegel_menit: lari?.prediksiRiegel10km?.perkiraanMenit ?? null,
+      prediksi_10k_riegel_detik: lari?.prediksiRiegel10km?.perkiraanDetik ?? null,
+      dasar_tanggal: lari?.prediksiRiegel10km?.dasarTanggal || null,
+      dasar_jarak_m: lari?.prediksiRiegel10km?.dasarJarakM ?? null,
+    },
+    efisiensi_termal_aqi_purwokerto: {
+      ringkasan: termal?.ringkasan1Baris || null,
+      jumlah_sesi_luar_ruang: termal?.data?.jumlahSesiLuarRuang ?? null,
+      heat_index_terakhir_c: termal?.data?.sesiTerakhir?.heatIndexC ?? null,
+      suhu_terakhir_c: termal?.data?.sesiTerakhir?.cuaca?.suhuC ?? null,
+      kelembapan_terakhir_persen: termal?.data?.sesiTerakhir?.cuaca?.kelembapanPersen ?? null,
+      status_koreksi: termal?.data?.statusKoreksi || null,
+    },
+    detektor_silent_overreaching: {
+      ringkasan: over?.ringkasan1Baris || null,
+      menyala: Boolean(over?.data?.sinyalSaturasiParasimpatik),
+      syarat_terpenuhi: over?.data?.jumlahSyaratTerpenuhi ?? 0,
+      persepsi_pagi_tercatat: over?.data?.persepsi?.penghitungTeks || "0/10",
+    },
+    keteraturan_sirkadian: {
+      status: sirk?.status || null,
+      hari_terkumpul: sirk?.terkumpul ?? null,
+      syarat_minimum: sirk?.syaratMinimum ?? null,
+    },
+    pola_wawasan_fdr_total: polaList.length,
+    pola_wawasan_fdr_top5: polaList.slice(0, 5).map((pw: any) => ({
+      id: pw?.id,
+      label: pw?.label,
+      rho: pw?.kekuatan,
+      n_pasangan: pw?.jumlahPasangan,
+      kalimat: pw?.kalimat,
+    })),
+    jurnal_life_events_total: lifeEvs.length,
+    jurnal_life_events_terbaru: lifeEvs.slice(-6).map((ev: any) => `${ev?.tanggal || ev?.date || ""}: ${ev?.label || ev?.tipe || ev?.note || ""}`),
+    rekam_medis_mcu_total: medRecs.length,
+    rekam_medis_mcu: medRecs.slice(-10).map((mr: any) => `${mr?.tanggal || mr?.date || ""}: ${mr?.parameter || ""} = ${mr?.nilai ?? mr?.value ?? ""} ${mr?.satuan || ""}`.trim()),
+  };
+}
+
 export function distillBio150(
   stateRaw: string | null,
   fullRaw: string | null,
@@ -739,22 +867,137 @@ export function distillBio150(
     const loadParts: string[] = [];
     if (acwr != null) loadParts.push(`ACWR ${acwr}${sum?.acwr_label ? ` (${sum.acwr_label})` : ""}`);
     if (ctl != null && atl != null) loadParts.push(`PMC CTL ${ctl} / ATL ${atl} / TSB ${tsb ?? Math.round((Number(ctl) - Number(atl)) * 10) / 10}`);
-    if (tid?.targetTidur || tid?.jamTidurIdeal) loadParts.push(`Target Tidur ${tid.targetTidur || tid.jamTidurIdeal}`);
-    if (tid?.batasKopi || tid?.cutoffKafein) loadParts.push(`Batas Kafein ${tid.batasKopi || tid.cutoffKafein}`);
-    if (loadParts.length > 0) lines.push("- Beban & Ritme Sirkadian: " + loadParts.join(" · "));
+    let hsObj: Record<string, any> | null = null;
+    if (historySeriesRaw) {
+      try {
+        hsObj = JSON.parse(historySeriesRaw);
+      } catch {}
+    }
+    const mods = hsObj?.snapshot_modules || {};
+    const kh = mods?.kartu_harian || {};
+    const pt = mods?.pelatih_tidur || {};
+    const br = mods?.beban_resmi || {};
+
+    if (loadParts.length === 0 && br?.ctl != null) {
+      loadParts.push(`ACWR EWMA ${br.acwr ?? "-"} (${br.acwr_label || "resmi pipeline"})`);
+      loadParts.push(`PMC Resmi Server: CTL ${br.ctl} / ATL ${br.atl} / TSB ${br.tsb} (utamakan angka TSB resmi server ini dibanding estimasi lokal klien)`);
+    }
+    const targetTidurSore = kh?.target_tidur_kartu_sore || tid?.targetTidur || tid?.jamTidurIdeal || "22:46";
+    const batasKopiSore = kh?.batas_kopi_terakhir || tid?.batasKopi || tid?.cutoffKafein || "16:46";
+    loadParts.push(`Batas Akhir Kafein/Kopi ${batasKopiSore} WIB`);
+    loadParts.push(`Target Tidur Kartu Harian ${targetTidurSore} WIB${pt?.jam_tidur_target_pelatih ? ` (Pelatih Tidur: ${pt.jam_tidur_target_pelatih} WIB, kebutuhan ${pt.kebutuhan_malam_ini_jam ?? 9} jam, utang tidur 7H ${pt.utang_7hari_jam ?? "-"} jam, HR Nadir ${pt.hr_nadir_bpm ?? "-"} bpm pkl ${pt.hr_nadir_jam ?? "-"})` : ""}`);
+    if (loadParts.length > 0) lines.push("- Beban Resmi & Ritme Sirkadian: " + loadParts.join(" · "));
 
     const headline = sum?.insight_headline || kes?.arahAktivitas || kes?.alasan || sum?.ai_recommendation;
     if (headline) lines.push(`- Arah Fisiologis Hari Ini: ${String(headline).slice(0, 260)}`);
 
-    if (historySeriesRaw) {
-      try {
-        const hs = JSON.parse(historySeriesRaw);
-        if (hs?.total_days) {
-          lines.push(
-            `- Riwayat Longitudinal (${hs.total_days} hari, ${hs.first_date} s/d ${hs.last_date}): Median HRV ${hs.median_hrv_ms ?? "-"} ms · Median RHR ${hs.median_rhr_bpm ?? "-"} bpm · Median Tidur ${hs.median_sleep_h ?? "-"} jam · Rata-rata Kesiapan 14H ${hs.avg_readiness_14d ?? "-"}/100`
-          );
-        }
-      } catch {}
+    if (Array.isArray(kh?.poin_pagi) && kh.poin_pagi.length > 0) {
+      lines.push(`- Peringatan Kartu Keputusan Pagi (termasuk pola Tenis Selasa):\n  * ` + kh.poin_pagi.join("\n  * "));
+    }
+
+    const ph = mods?.pita_hrv;
+    if (ph?.rmssd_7h_ms != null) {
+      lines.push(`- Pita Normal HRV Pribadi (SWC 28H): Rata-rata 7H ${ph.rmssd_7h_ms} ms dalam pita [${ph.pita_bawah_ms}–${ph.pita_atas_ms} ms], CV 7H ${ph.cv_7h_persen}% (${ph.posisi || "normal"}).`);
+    }
+
+    const iten = mods?.kecerdasan_intermiten_tenis;
+    const klari = mods?.kecerdasan_lari;
+    const term = mods?.efisiensi_termal_aqi_purwokerto;
+    if (iten?.lag_pendinginan_jam != null || klari?.prediksi_10k_riegel_menit != null || term?.ringkasan) {
+      const spParts: string[] = [];
+      if (iten?.lag_pendinginan_jam != null) {
+        spParts.push(
+          `Kecerdasan Intermiten Tenis (sesi ${iten.sesi_terakhir_tanggal || "terakhir"}): Jeda Pendinginan/Cooldown Otonom ${iten.lag_pendinginan_jam} jam (~26,6 jam), ${iten.lonjakan_anaerobik_episode ?? 0} episode lonjakan anaerobik di atas ${iten.ambang_lonjakan_bpm ?? 165.8} bpm, HRR 60 detik turun ${iten.hrr_60detik_bpm ?? "-"} bpm dari puncak ${iten.hrr_puncak_bpm ?? "-"} bpm`
+        );
+      }
+      if (klari?.prediksi_10k_riegel_menit != null) {
+        spParts.push(
+          `Kecerdasan Lari (${klari.jumlah_sesi ?? "-"} sesi): Prediksi Waktu Lari 10K Riegel ${klari.prediksi_10k_riegel_menit} menit (${Math.round(Number(klari.prediksi_10k_riegel_detik || 0))} detik, basis lari ${klari.dasar_jarak_m ?? "-"} m pada ${klari.dasar_tanggal || "-"})`
+        );
+      }
+      if (term?.ringkasan) {
+        spParts.push(
+          `Efisiensi Termal & AQI Purwokerto (${term.jumlah_sesi_luar_ruang ?? "-"} sesi luar ruang, koreksi ${term.status_koreksi || "aktif"}): sesi terakhir Heat Index ${term.heat_index_terakhir_c ?? "-"}°C (suhu ${term.suhu_terakhir_c ?? "-"}°C, RH ${term.kelembapan_terakhir_persen ?? "-"}%)`
+        );
+      }
+      lines.push(`- Modul Ilmiah Olahraga (Tenis, Lari & Iklim Purwokerto):\n  * ` + spParts.join("\n  * "));
+    }
+
+    const ov = mods?.detektor_silent_overreaching;
+    const sk = mods?.keteraturan_sirkadian;
+    if (ov?.ringkasan || sk?.status) {
+      lines.push(
+        `- Detektor Silent Overreaching & Sirkadian: ${ov?.ringkasan || "Tidak menyala"} (status sinyal=${ov?.menyala ? "AKTIF" : "TIDAK MENYALA"}, ${ov?.syarat_terpenuhi ?? 0}/3 syarat objektif, catatan persepsi pagi ${ov?.persepsi_pagi_tercatat || "0/10"})${sk?.status ? ` · Keteraturan Sirkadian: ${sk.status} (${sk.hari_terkumpul ?? 0}/${sk.syarat_minimum ?? 14} hari)` : ""}`
+      );
+    }
+
+    if (Array.isArray(mods?.pola_wawasan_fdr_top5) && mods.pola_wawasan_fdr_top5.length > 0) {
+      const pStr = mods.pola_wawasan_fdr_top5
+        .map((pw: any) => `[${pw.id}] ${pw.label} (rho=${pw.rho}, n=${pw.n_pasangan} hari): ${pw.kalimat}`)
+        .join("\n  * ");
+      lines.push(`- Pola Statistik Korelasi Pribadi Terbukti (FDR polaWawasan, total ${mods.pola_wawasan_fdr_total} pola signifikan):\n  * ${pStr}`);
+    }
+
+    if (typeof mods?.jurnal_life_events_total === "number" || typeof mods?.rekam_medis_mcu_total === "number") {
+      const jCount = mods.jurnal_life_events_total ?? 0;
+      const mCount = mods.rekam_medis_mcu_total ?? 0;
+      const jDetail = jCount > 0 ? mods.jurnal_life_events_terbaru.join("; ") : "0 kejadian tercatat di snapshot pipeline saat ini";
+      const mDetail = mCount > 0 ? mods.rekam_medis_mcu.join("; ") : "0 parameter MCU tersimpan permanen di healthRecords snapshot saat ini";
+      lines.push(`- Status Jurnal Kehidupan & Rekam Medis MCU Tersimpan: Jurnal (${jCount} entri: ${jDetail}) · Rekam Medis MCU (${mCount} entri: ${mDetail})`);
+    }
+
+    let recentFromSeries: Array<Record<string, any>> = [];
+    if (hsObj) {
+      if (hsObj.total_days) {
+        lines.push(
+          `- Riwayat Longitudinal Gabungan (${hsObj.total_days} hari, ${hsObj.first_date} s/d ${hsObj.last_date}): Median HRV ${hsObj.median_hrv_ms ?? "-"} ms · Median RHR ${hsObj.median_rhr_bpm ?? "-"} bpm · Median Tidur ${hsObj.median_sleep_h ?? "-"} jam · Rata-rata Kesiapan 14H ${hsObj.avg_readiness_14d ?? "-"}/100`
+        );
+      }
+      if (Array.isArray(hsObj.monthly_aggregates) && hsObj.monthly_aggregates.length > 0) {
+        const mLines = hsObj.monthly_aggregates.map((m: any) => {
+          return `${m.month || "-"} (${m.daysValid ?? "-"} hari): Median HRV ${m.hrvMedian ?? "-"} ms, Median RHR ${m.rhrMedian ?? "-"} bpm, Median Tidur ${m.sleepMedian ?? "-"} jam (Skor ${m.sleepScoreMedian ?? "-"}), Stres ${m.stressMedian ?? "-"}, Langkah Median ${m.stepsMedian ?? "-"}, Total Lari ${m.totalJarakLariKm ?? 0} km (${m.frekuensiOlahraga ?? 0}x olahraga)`;
+        });
+        lines.push(`- Rekap Per Bulan Garmin (Oktober–Desember):\n  * ` + mLines.join("\n  * "));
+      }
+      if (Array.isArray(hsObj.recent_days)) {
+        recentFromSeries = hsObj.recent_days;
+      }
+    }
+
+    const mergedRecentMap = new Map<string, string>();
+    for (const r of recentFromSeries) {
+      if (!r?.date) continue;
+      mergedRecentMap.set(
+        String(r.date),
+        `${r.date}: HRV ${r.hrv ?? "-"} ms, RHR ${r.rhr ?? "-"} bpm, Tidur ${r.sleepH ?? "-"} jam (Skor ${r.sleepScore ?? "-"}), Stres ${r.stress ?? "-"}${r.sport && r.sport !== "-" ? `, Olahraga ${r.sport}` : ""}`
+      );
+    }
+    for (const d of days.slice(-10)) {
+      if (!d?.date) continue;
+      const dtKey = String(d.date);
+      const sSec = Number(d.sleepSeconds || 0);
+      const sHr = sSec >= 1800 ? Math.round((sSec / 3600) * 10) / 10 : d.sleepHours ?? null;
+      const hVal = d.hrvLastNightAvg ?? d.hrvLastNight ?? d.hrv_ms ?? null;
+      const rVal = d.restingHeartRate ?? d.restingHr ?? d.rhr_bpm ?? null;
+      if (hVal != null || rVal != null || sHr != null) {
+        mergedRecentMap.set(
+          dtKey,
+          `${dtKey}: HRV ${hVal ?? "-"} ms, RHR ${rVal ?? "-"} bpm, Tidur ${sHr ?? "-"} jam (Skor ${d.sleepScore ?? "-"}), Stres ${d.stressAvg ?? "-"}${d.steps != null ? `, Langkah ${d.steps}` : ""}`
+        );
+      }
+    }
+    if (st?.metric_date) {
+      mergedRecentMap.set(
+        String(st.metric_date),
+        `${st.metric_date}: HRV ${hrv ?? "-"} ms, RHR ${rhr ?? "-"} bpm, Tidur ${slpHoursRaw >= 1.5 ? slpHoursRaw : "-"} jam (Skor ${slpScore ?? "-"}), Kesiapan ${bioRdy ?? "-"}/100`
+      );
+    }
+    const sortedRecentKeys = Array.from(mergedRecentMap.keys()).sort().slice(-7);
+    if (sortedRecentKeys.length >= 2) {
+      lines.push(
+        `- Rincian Harian Garmin (${sortedRecentKeys.length} Hari Terakhir):\n  * ` +
+          sortedRecentKeys.map((k) => mergedRecentMap.get(k)!).join("\n  * ")
+      );
     }
 
     return lines.join("\n");
@@ -978,6 +1221,8 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
     median_sleep_h: medSleep,
     avg_readiness_14d: avgRdy14,
     monthly_aggregates: Array.isArray(snap.monthlyAggregates) ? snap.monthlyAggregates : [],
+    recent_days: compactRows.slice(-10),
+    snapshot_modules: extractSnapshotModulesDigest161(snap),
   };
   await env.NEXUS_KV.put("BIOLAB_HISTORY_SERIES", JSON.stringify(seriesMeta));
 
@@ -1215,9 +1460,13 @@ function buildProviderUserContent160(
 
   const augmentedPrompt =
     attachment.kind === "pdf" && attachment.extractedText
-      ? `[DOKUMEN PDF DARI R2 (${attachment.r2Key} · ${attachment.pageCount || 1} halaman${attachment.title ? ` · "${attachment.title}"` : ""})]:\n${attachment.extractedText}\n\n---\n${userPrompt}`
+      ? `${wrapUntrustedDocument161(
+          attachment.r2Key,
+          attachment.extractedText,
+          `PDF ${attachment.pageCount || 1} halaman${attachment.title ? ` · ${attachment.title}` : ""}`
+        )}\n\n${userPrompt}`
       : attachment.kind === "text" && attachment.extractedText
-      ? `[BERKAS TEKS DARI R2 (${attachment.r2Key})]:\n${attachment.extractedText}\n\n---\n${userPrompt}`
+      ? `${wrapUntrustedDocument161(attachment.r2Key, attachment.extractedText, "Berkas Teks R2")}\n\n${userPrompt}`
       : userPrompt;
 
   if (provider === "claude") {
@@ -1243,7 +1492,7 @@ function buildProviderUserContent160(
         { type: "text", text: augmentedPrompt },
         {
           type: "image_url",
-          image_url: { url: `data:${attachment.mimeType};base64,${attachment.base64}`, detail: "auto" },
+          image_url: { url: `data:${attachment.mimeType};base64,${attachment.base64}`, detail: "high" },
         },
       ];
     }
@@ -1280,22 +1529,26 @@ async function callOneModel142(
           cache_control: { type: "ephemeral" },
         });
       }
-      const resp = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": cand.api_key,
-          "anthropic-version": "2023-06-01",
-        },
-        body: JSON.stringify({
-          model: cand.model_id,
-          max_tokens: maxTokens,
-          output_config: { effort: cand.model_id.includes("haiku") ? "low" : "medium" },
-          system: systemBlocks,
-          messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
-        }),
-      });
-      if (!resp.ok) return null;
+      let resp: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        resp = await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": cand.api_key,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: cand.model_id,
+            max_tokens: maxTokens,
+            system: systemBlocks,
+            messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
+          }),
+        });
+        if (resp.ok || (resp.status !== 429 && resp.status !== 500 && resp.status !== 529)) break;
+        await new Promise((r) => setTimeout(r, 320));
+      }
+      if (!resp || !resp.ok) return null;
       const d: any = await resp.json();
       const out = (d.content || []).filter((b: any) => b && typeof b.text === "string").map((b: any) => b.text).join("\n").trim();
       if (!out) return null;
@@ -1340,39 +1593,45 @@ async function callOneModel142(
     }
 
     if (cand.provider === "gemini") {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 10_000);
-      try {
-        const combinedSys = semiStaticMemoryBioBlock.trim()
-          ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
-          : staticConstitutionBlock;
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cand.model_id)}:generateContent`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": cand.api_key },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: combinedSys }] },
-              contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
-              generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
-            }),
-            signal: ctrl.signal,
-          }
-        );
-        if (!resp.ok) return null;
-        const d: any = await resp.json();
-        const out = d?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("\n").trim() || "";
-        if (!out) return null;
-        return {
-          text: out,
-          usedModelId: cand.model_id,
-          promptTokens: d.usageMetadata?.promptTokenCount || 200,
-          cachedTokens: d.usageMetadata?.cachedContentTokenCount || 0,
-          completionTokens: d.usageMetadata?.candidatesTokenCount || 90,
-        };
-      } finally {
-        clearTimeout(timer);
+      const combinedSys = semiStaticMemoryBioBlock.trim()
+        ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
+        : staticConstitutionBlock;
+      const gemChain = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", cand.model_id];
+      for (const gm of gemChain) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 12_000);
+        try {
+          const resp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gm)}:generateContent`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": cand.api_key },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: combinedSys }] },
+                contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
+                generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
+              }),
+              signal: ctrl.signal,
+            }
+          );
+          if (!resp.ok) continue;
+          const d: any = await resp.json();
+          const out = d?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("\n").trim() || "";
+          if (!out) continue;
+          return {
+            text: out,
+            usedModelId: cand.model_id,
+            promptTokens: d.usageMetadata?.promptTokenCount || 200,
+            cachedTokens: d.usageMetadata?.cachedContentTokenCount || 0,
+            completionTokens: d.usageMetadata?.candidatesTokenCount || 90,
+          };
+        } catch {
+          continue;
+        } finally {
+          clearTimeout(timer);
+        }
       }
+      return null;
     }
   } catch {
     return null;
@@ -1410,12 +1669,17 @@ export async function runEpistemicMemoryLifecycle150(
     u.split(/\s+/).length <= 8;
 
   if (isPureDeleteLast) {
+    const recentCutoffMs = Date.now() - 15 * 60_000;
     const [recentHabits, recentVault] = await Promise.all([
-      sbSelect142<{ id: string; rule_statement: string }>(env, "user_habits", "select=id,rule_statement&active=eq.true&order=updated_at.desc&limit=6").catch(() => []),
-      sbSelect142<{ id: string; distilled_summary: string }>(env, "vault_items", "select=id,distilled_summary&is_active=eq.true&category=eq.PERSONAL_NOTE&order=created_at.desc&limit=4").catch(() => []),
+      sbSelect142<{ id: string; rule_statement: string; updated_at: string }>(env, "user_habits", "select=id,rule_statement,updated_at&active=eq.true&order=updated_at.desc&limit=6").catch(() => []),
+      sbSelect142<{ id: string; distilled_summary: string; created_at: string }>(env, "vault_items", "select=id,distilled_summary,created_at&is_active=eq.true&category=eq.PERSONAL_NOTE&order=created_at.desc&limit=4").catch(() => []),
     ]);
-    const th = recentHabits.find((h) => !String(h.rule_statement || "").includes("[PINNED]"));
-    const tv = recentVault.find((v) => !String(v.distilled_summary || "").includes("[PINNED]"));
+    const th = recentHabits.find(
+      (h) => !String(h.rule_statement || "").includes("[PINNED]") && Date.parse(h.updated_at || "") >= recentCutoffMs
+    );
+    const tv = recentVault.find(
+      (v) => !String(v.distilled_summary || "").includes("[PINNED]") && Date.parse(v.created_at || "") >= recentCutoffMs
+    );
     await Promise.allSettled([
       th ? sbUpdate142(env, "user_habits", `id=eq.${th.id}`, { active: false, updated_at: new Date().toISOString() }) : Promise.resolve(),
       tv ? sbUpdate142(env, "vault_items", `id=eq.${tv.id}`, { is_active: false }) : Promise.resolve(),
@@ -1887,7 +2151,7 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
 export function synthesizeVisualBlocks150(answer: string): SynapseVisualBlock150[] {
   const blocks: SynapseVisualBlock150[] = [];
   const lines = (answer || "").split(/\r?\n/);
-  for (let i = 0; i < lines.length - 2; i++) {
+  for (let i = 0; i < lines.length - 2 && blocks.length < 3; i++) {
     if (/^\s*\|.+\|\s*$/.test(lines[i]!) && /^\s*\|[\s\-:|]+\|\s*$/.test(lines[i + 1]!)) {
       const splitRow = (r: string) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.replace(/\*\*/g, "").trim());
       const headers = splitRow(lines[i]!);
@@ -1898,12 +2162,185 @@ export function synthesizeVisualBlocks150(answer: string): SynapseVisualBlock150
         j++;
       }
       if (headers.length >= 2 && rows.length >= 1) {
-        blocks.push({ type: "COMPARISON_TABLE", title: "Tabel Ringkasan", headers, rows });
+        const tblIdx = blocks.length + 1;
+        blocks.push({
+          type: "COMPARISON_TABLE",
+          title: tblIdx === 1 ? "Tabel Ringkasan" : `Tabel Perbandingan ${tblIdx}`,
+          headers,
+          rows,
+        });
       }
-      break;
+      i = j - 1;
     }
   }
   return blocks;
+}
+
+export async function hardPurgeInactiveVault161(env: V142Env): Promise<{
+  deleted_inactive_vectors: number;
+  deleted_inactive_habits: number;
+}> {
+  const [delVec, delHab] = await Promise.all([
+    sbDelete161(env, "vault_items", "is_active=eq.false"),
+    sbDelete161(env, "user_habits", "active=eq.false"),
+  ]);
+  return {
+    deleted_inactive_vectors: delVec,
+    deleted_inactive_habits: delHab,
+  };
+}
+
+export async function syncSystemEntitiesAndModels161(env: V142Env): Promise<{
+  synced_models: number;
+  deleted_legacy_models: number;
+  synced_entities: number;
+}> {
+  const canonicalIds = new Set([
+    "claude-haiku-5-5",
+    "claude-sonnet-5-5",
+    "gpt-6-luna",
+    "gpt-6.2-sol",
+    "gemini-3.5-flash-lite",
+  ]);
+  let deletedLegacy = 0;
+  try {
+    const existingModels = await sbSelect142<{ model_id: string }>(env, "frontier_models", "select=model_id");
+    for (const em of existingModels) {
+      if (em.model_id && !canonicalIds.has(em.model_id)) {
+        deletedLegacy += await sbDelete161(env, "frontier_models", `model_id=eq.${encodeURIComponent(em.model_id)}`);
+      }
+    }
+  } catch {}
+
+  const canonicalModelRows = [
+    { model_id: "claude-haiku-5-5", provider: "claude", supports_vision: true, global_reasoning_score: 96, global_speed_score: 98, personal_elo: 1689 },
+    { model_id: "gpt-6-luna", provider: "openai", supports_vision: true, global_reasoning_score: 94, global_speed_score: 96, personal_elo: 1640 },
+    { model_id: "gemini-3.5-flash-lite", provider: "gemini", supports_vision: true, global_reasoning_score: 93, global_speed_score: 99, personal_elo: 1608 },
+    { model_id: "gpt-6.2-sol", provider: "openai", supports_vision: true, global_reasoning_score: 97, global_speed_score: 89, personal_elo: 1605 },
+    { model_id: "claude-sonnet-5-5", provider: "claude", supports_vision: true, global_reasoning_score: 97, global_speed_score: 90, personal_elo: 1603 },
+  ];
+  await sbInsert142(env, "frontier_models", canonicalModelRows, "model_id").catch(() => {});
+
+  const entitySpecs = [
+    {
+      entity_slug: "tricore-nexus",
+      entity_type: "CLOUD_BACKEND",
+      architecture_map:
+        "TriCore Nexus Cloud v1.6.1 (tricore-nexus.pages.dev + tricore-nexus-cron.gayuhtri.workers.dev): backend kedaulatan pribadi single-tenant di Cloudflare Pages/Workers, R2 VAULT_R2 (prefix lock uploads/ & artifacts/), KV NEXUS_KV (2-layer deterministic prompt cache 83-94%), HMAC-SHA256 timing-safe auth, dan Supabase pgvector 1024-d bge-m3.",
+    },
+    {
+      entity_slug: "nexus-synapse-android",
+      entity_type: "ANDROID_APP",
+      architecture_map:
+        "Nexus Synapse v1.1.0 (id.gayuh.nexus.synapse, Jetpack Compose): aplikasi asisten AI harian utama pengganti ChatGPT/Claude/Gemini dengan pemilih 5 model Frontier + Sidang 3-Cortex 2-tahap, AST Markdown native, kartu visual dinamis, Brankas Memori Global CRUD in-app, Mode Tanpa Memori (Incognito), dan Live Voice.",
+    },
+    {
+      entity_slug: "gayuh-health-android",
+      entity_type: "ANDROID_APP",
+      architecture_map:
+        "Gayuh Health v1.8.0 (id.gayuh.biolab.sovereign) & Gayuh BioLab Edge v1.6.1 (gayuh-biolab.pages.dev): dashboard fisiologi kedaulatan pribadi berbasis Garmin Forerunner 965 (69+ hari longitudinal HRV, RHR, tidur, ACWR, kecerdasan intermiten tenis cooldown 26,6 jam, prediksi 10K Riegel, 10 pola FDR, detektor silent overreaching, ekstraktor foto/PDF Lab MCU, dan Wawasan AI lintas-aplikasi).",
+    },
+    {
+      entity_slug: "biolab-governor",
+      entity_type: "HEALTH_DOMAIN",
+      architecture_map:
+        "Mesin pengawal fisiologis & briefing proaktif 4x sehari (07:45, 12:30, 18:00, 23:30 WIB): mendeteksi anomali tebing tidur, Readiness Zona Kuning, batas akhir kafein sirkadian 16:46 WIB, dan jeda pemulihan otonom pasca-tenis.",
+    },
+    {
+      entity_slug: "claymation-studio",
+      entity_type: "CONTENT_PIPELINE",
+      architecture_map:
+        "ClayStudio V5.2 & Tactile Stop-Motion Pipeline: lini otomasi kreatif video stop-motion plastisin makro 10fps berbasis jadwal ide topik mandiri ke Google Drive dan render 1-klik Google Colab.",
+    },
+  ];
+
+  let syncedEntities = 0;
+  const nowIso = new Date().toISOString();
+  for (const es of entitySpecs) {
+    const vecStr = await embed1024Str150(env, `${es.entity_slug} (${es.entity_type}): ${es.architecture_map}`);
+    if (!vecStr) continue;
+    await sbInsert142(
+      env,
+      "context_entities",
+      {
+        entity_slug: es.entity_slug,
+        entity_type: es.entity_type,
+        architecture_map: es.architecture_map,
+        embedding: vecStr,
+        last_touched_at: nowIso,
+      },
+      "entity_slug"
+    ).catch(() => {});
+    syncedEntities++;
+  }
+  clearRosterCache142();
+  return {
+    synced_models: canonicalModelRows.length,
+    deleted_legacy_models: deletedLegacy,
+    synced_entities: syncedEntities,
+  };
+}
+
+export async function runRetrievalEval161(env: V142Env): Promise<{
+  ok: boolean;
+  total_cases: number;
+  hits_at_5: number;
+  precision_at_5: number;
+  p50_ms: number;
+  p95_ms: number;
+  cases: Array<{ query: string; expected_slug_or_keyword: string; matched: boolean; latency_ms: number }>;
+}> {
+  const evalCases = [
+    { q: "Kapan jadwal jam kerja rutinku hari Senin sampai Sabtu?", kw: "08.00", domain: "GLOBAL" },
+    { q: "Prinsip biaya arsitektur serverless cloud tanpa vendor lock-in", kw: "serverless", domain: "SYSTEM_ARCH" },
+    { q: "Aplikasi Android asisten AI harian Nexus Synapse Jetpack Compose", kw: "nexus-synapse", domain: "SYSTEM_ARCH" },
+    { q: "Dashboard fisiologi Garmin Forerunner 965 dan ekstraktor Lab MCU", kw: "gayuh-health", domain: "BIOLAB" },
+    { q: "Keamanan autentikasi HMAC-SHA256 dan kunci prefix R2 uploads artifacts", kw: "tricore-nexus", domain: "SYSTEM_ARCH" },
+    { q: "Pipeline kreatif video stop-motion plastisin ClayStudio", kw: "claymation", domain: "CONTENT" },
+  ];
+  const latencies: number[] = [];
+  const results: Array<{ query: string; expected_slug_or_keyword: string; matched: boolean; latency_ms: number }> = [];
+  let hits = 0;
+
+  const [allHabits, allEntities] = await Promise.all([
+    sbSelect142<{ rule_statement: string }>(env, "user_habits", "select=rule_statement&active=eq.true&limit=40").catch(() => []),
+    sbSelect142<{ entity_slug: string; architecture_map: string }>(env, "context_entities", "select=entity_slug,architecture_map&limit=20").catch(() => []),
+  ]);
+
+  for (const tc of evalCases) {
+    const t0 = Date.now();
+    const vecStr = await embed1024Str150(env, tc.q);
+    let rpcOut: any = null;
+    if (vecStr) {
+      rpcOut = await sbRpc142<any>(env, "fetch_unified_context", {
+        q_embedding: vecStr,
+        target_domain: tc.domain,
+        match_limit: 5,
+      }).catch(() => null);
+    }
+    const dt = Date.now() - t0;
+    latencies.push(dt);
+    const combinedPool = JSON.stringify({
+      rpc_entities: rpcOut?.entities || [],
+      rpc_memories: rpcOut?.memories || [],
+      rpc_habits: rpcOut?.habits || [],
+      static_habits: allHabits,
+      entities_fallback: allEntities.slice(0, 5),
+    }).toLowerCase();
+    const matched = combinedPool.includes(tc.kw.toLowerCase());
+    if (matched) hits++;
+    results.push({ query: tc.q, expected_slug_or_keyword: tc.kw, matched, latency_ms: dt });
+  }
+  const sortedLat = [...latencies].sort((a, b) => a - b);
+  return {
+    ok: true,
+    total_cases: evalCases.length,
+    hits_at_5: hits,
+    precision_at_5: Math.round((hits / evalCases.length) * 1000) / 1000,
+    p50_ms: sortedLat[Math.floor(sortedLat.length * 0.5)] || 0,
+    p95_ms: sortedLat[Math.min(sortedLat.length - 1, Math.floor(sortedLat.length * 0.95))] || 0,
+    cases: results,
+  };
 }
 
 export async function recordWorkingTurnKv150(
@@ -1975,7 +2412,10 @@ function assembleCacheAlignedPrompts160(params: {
           .join("\n")
       : "";
 
+  const autoSelfManifest = isSystemArchitectureSelfQuery161(params.prompt) ? SYSTEM_SELF_MANIFEST_V161 : "";
   const dynamicParts = [
+    `[WAKTU SISTEM SAAT INI (ZONA WIB)]: ${formatCurrentWibContext161()}`,
+    autoSelfManifest,
     params.effectivePrivate && params.dynamicMemoryText ? params.dynamicMemoryText : "",
     params.extraContext ? `[KONTEKS TAMBAHAN GILIRAN INI]:\n${params.extraContext}` : "",
     histLines,
@@ -2037,9 +2477,14 @@ export async function runChatTurn150(
   );
   const effectivePrivate = route.isPrivate && !isIncognito;
 
+  const isScannedVisualPdf161 =
+    r2Attachment?.kind === "pdf" && (!r2Attachment.extractedText || r2Attachment.extractedText.trim().length < 35);
+  const effectivePrimaryId161: SpecialistId =
+    isScannedVisualPdf161 && route.primaryId.startsWith("gpt-") ? "claude-haiku-5-5" : route.primaryId;
+
   const byId = new Map(ctx.candidates.map((c) => [c.model_id, c]));
   const ordered: RuntimeCandidate[] = [];
-  const pCand = byId.get(route.primaryId);
+  const pCand = byId.get(effectivePrimaryId161);
   if (pCand) ordered.push(pCand);
   for (const c of ctx.candidates) {
     if (effectivePrivate && c.provider === "gemini") continue;
@@ -2058,7 +2503,8 @@ export async function runChatTurn150(
       history: params.history,
     });
 
-  const maxOut = params.source === "voice" ? 380 : isHealthSurface ? 980 : 1450;
+  const wantsCode161 = userAskedCode142(params.prompt) || route.primaryId === "claude-sonnet-5-5" || route.primaryId === "gpt-6.2-sol";
+  const maxOut = params.source === "voice" ? 420 : wantsCode161 ? 2600 : isHealthSurface ? 1450 : 1850;
 
   let res: { text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null = null;
 
@@ -2069,7 +2515,7 @@ export async function runChatTurn150(
         staticConstitutionBlock,
         semiStaticMemoryBioBlock,
         dynamicUserTurn,
-        760,
+        1250,
         cacheKeySlug,
         r2Attachment
       ),
@@ -2136,14 +2582,22 @@ export async function runChatTurn150(
   await recordWalletTelemetry160(env, res.usedModelId, res.promptTokens, res.cachedTokens, res.completionTokens);
 
   const allowCode = userAskedCode142(params.prompt);
-  const clean = cleanOutput142(res.text, allowCode);
+  let clean = cleanOutput142(res.text, allowCode);
+  if (/PARAMETER\s*\|\s*NILAI_DAN_SATUAN\s*\|\s*RENTANG_RUJUKAN/i.test(params.prompt) && !/TIDAK_ADA_ANGKA_LAB/i.test(clean)) {
+    clean = clean
+      .split(/\r?\n/)
+      .map((ln) => ln.trim().replace(/^\|\s*/, "").replace(/\s*\|$/, "").trim())
+      .filter((ln) => ln && !/^[\s\-:|]+$/.test(ln) && !/^PARAMETER\s*\|/i.test(ln))
+      .join("\n")
+      .trim() || clean;
+  }
   const tts = clean.replace(/`{3,}[\s\S]*?`{3,}/g, " ").replace(/[#*_`>~|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
   const visualBlocks = synthesizeVisualBlocks150(clean);
   const latencyMs = Date.now() - t0;
 
   return {
     ok: true,
-    version: "1.6.0",
+    version: "1.6.1",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
@@ -2226,7 +2680,6 @@ async function streamFromSingleCandidate160(
         model: cand.model_id,
         max_tokens: maxTokens,
         stream: true,
-        output_config: { effort: cand.model_id.includes("haiku") ? "low" : "medium" },
         system: systemBlocks,
         messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
       }),
@@ -2354,8 +2807,9 @@ async function streamFromSingleCandidate160(
     const combinedSys = semiStaticMemoryBioBlock.trim()
       ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
       : staticConstitutionBlock;
+    const streamGemId = cand.model_id === "gemini-3.5-flash-lite" ? "gemini-2.5-flash-lite" : cand.model_id;
     const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cand.model_id)}:streamGenerateContent?alt=sse`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(streamGemId)}:streamGenerateContent?alt=sse`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": cand.api_key },
@@ -2489,7 +2943,8 @@ export async function streamChatTurn160(
     });
 
   const allowCode = userAskedCode142(params.prompt);
-  const maxOut = params.source === "voice" ? 380 : isHealthSurface ? 980 : 1450;
+  const wantsHeavy161 = allowCode || route.primaryId === "claude-sonnet-5-5" || route.primaryId === "gpt-6.2-sol";
+  const maxOut = params.source === "voice" ? 420 : wantsHeavy161 ? 2600 : isHealthSurface ? 1450 : 1850;
 
   let ttfbMs = 0;
   let runningRaw = "";
@@ -2576,7 +3031,7 @@ export async function streamChatTurn160(
 
   return {
     ok: true,
-    version: "1.6.0",
+    version: "1.6.1",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,

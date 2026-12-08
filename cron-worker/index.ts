@@ -3,6 +3,7 @@ import { encryptVaultSecret, sha256Hex, timingSafeEqualStr, verifyNexusHmac } fr
 import {
   backfillBiolabHistoryFromR2_160,
   consolidateAndValidateVault150,
+  hardPurgeInactiveVault161,
   purgeQaProbes160,
 } from "../functions/lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert, sbSelect, sbUpdate } from "../functions/lib/supabase";
@@ -167,8 +168,8 @@ async function buildAndPublishProactiveBriefing(
   const mode: "morning" | "evening" | "anomaly" | "steady" =
     isMorning ? "morning" : isEvening ? "evening" : anomalies.length > 0 ? "anomaly" : "steady";
 
-  const targetTidur = tid?.targetTidur || tid?.jamTidurIdeal || "22:15 WIB";
-  const batasKopi = tid?.batasKopi || tid?.cutoffKafein || "14:00 WIB";
+  const targetTidur = snap?.kartuHarian?.sore?.targetTidurJam || tid?.jamTidurTarget || tid?.targetTidur || tid?.jamTidurIdeal || "22:15 WIB";
+  const batasKopi = snap?.kartuHarian?.sore?.jamKopiTerakhir || tid?.batasKopi || tid?.cutoffKafein || "14:00 WIB";
   const arah = kes?.arahAktivitas || sum?.insight_headline || sum?.ai_recommendation || `Kesiapan ${readiness}/100 (Zona ${zona}).`;
 
   const title =
@@ -195,7 +196,7 @@ async function buildAndPublishProactiveBriefing(
 
   const notifPayload = {
     id: `bio_brief_${Date.now()}`,
-    version: "1.6.0",
+    version: "1.6.1",
     created_at: new Date().toISOString(),
     metric_date: metricDate,
     mode,
@@ -302,7 +303,7 @@ async function dispatchBiolabSync(
       trace_id: `biocron_${Date.now()}`,
       event_status: ok ? "OK" : "DEGRADED_FALLBACK",
       latency_ms: Date.now() - startedAt,
-      summary: `BioLab Precision Cron v1.6.0 (${cronSource}): ${detail}`,
+      summary: `BioLab Precision Cron v1.6.1 (${cronSource}): ${detail}`,
       raw_payload: {
         cron: cronSource,
         dispatched: ok,
@@ -533,7 +534,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
     trace_id: `cron_${Date.now()}`,
     event_status: "OK",
     latency_ms: Date.now() - startedAt,
-    summary: `Cron v1.6.0 (${trigger}): summary_kept=${summaryPreserved}, backfill=${historyBackfilledDays}, qa_purged=${qaPurge.total_purged}, r2_gc=${r2Deleted}, anomalies=${briefing.anomalies.length}`,
+    summary: `Cron v1.6.1 (${trigger}): summary_kept=${summaryPreserved}, backfill=${historyBackfilledDays}, qa_purged=${qaPurge.total_purged}, r2_gc=${r2Deleted}, anomalies=${briefing.anomalies.length}`,
     raw_payload: {
       trigger,
       keys_encrypted: keysEncrypted,
@@ -551,7 +552,7 @@ async function runMaintenanceCycle(env: Env, trigger: string): Promise<Maintenan
 
   return {
     ran_at: new Date().toISOString(),
-    version: "1.6.0",
+    version: "1.6.1",
     trigger,
     supabase_heartbeat: true,
     keys_encrypted: keysEncrypted,
@@ -613,7 +614,7 @@ export default {
         JSON.stringify({
           ok: true,
           worker: "tricore-nexus-cron",
-          version: "1.6.0",
+          version: "1.6.1",
           schedules: ["0 20 */3 * *", "45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"],
           biolab_dispatch_ready: Boolean(env.GITHUB_DISPATCH_TOKEN),
         }),
@@ -636,7 +637,7 @@ export default {
         });
       }
       const fresh = await buildAndPublishProactiveBriefing(env, "on_demand_briefing", false);
-      return Response.json({ ok: true, version: "1.6.0", ...fresh });
+      return Response.json({ ok: true, version: "1.6.1", ...fresh });
     }
 
     if (request.method === "POST" && url.pathname === "/dispatch-biolab") {
@@ -648,7 +649,7 @@ export default {
         });
       }
       const result = await dispatchBiolabSync(env, "manual_precision_probe", true);
-      return new Response(JSON.stringify({ ok: result.dispatched, version: "1.6.0", result }), {
+      return new Response(JSON.stringify({ ok: result.dispatched, version: "1.6.1", result }), {
         status: result.dispatched ? 200 : 502,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });
@@ -664,7 +665,7 @@ export default {
       }
 
       const result = await runMaintenanceCycle(env, "manual_probe");
-      return new Response(JSON.stringify({ ok: true, version: "1.6.0", result }), {
+      return new Response(JSON.stringify({ ok: true, version: "1.6.1", result }), {
         status: 200,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });

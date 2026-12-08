@@ -6,6 +6,9 @@ import {
   clearRosterCache142,
   consolidateAndValidateVault150,
   embed1024Str150,
+  hardPurgeInactiveVault161,
+  runRetrievalEval161,
+  syncSystemEntitiesAndModels161,
   encryptSecret142,
   normalizeScope150,
   purgeQaProbes160,
@@ -93,8 +96,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
   return Response.json({
     ok: true,
-    version: "1.6.0",
-    architecture: "sovereign-llm-agnostic-vector-v1.6.0",
+    version: "1.6.1",
+    architecture: "sovereign-llm-agnostic-vector-v1.6.1",
     biolab_kv_state: kvBioState ? JSON.parse(kvBioState) : null,
     biolab_history_summary: kvHistSeries ? JSON.parse(kvHistSeries) : null,
     biolab_total_days: bioRaw.length,
@@ -129,7 +132,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
           ok: false,
           error: "FORBIDDEN_AUTH_TIER",
           reason: "Mutasi kunci provider dan CORE_DNA wajib menggunakan autentikasi HMAC-SHA256 perangkat utama.",
-          version: "1.6.0",
+          version: "1.6.1",
         },
         { status: 403 }
       );
@@ -142,23 +145,44 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     body.action === "OPTIMIZE_V15_SOVEREIGN_MEMORY" ||
     body.action === "OPTIMIZE_V16_SOVEREIGN_MEMORY"
   ) {
-    const report = await consolidateAndValidateVault150(env);
-    return Response.json({ ok: true, version: "1.6.0", ...report });
+    const [report, hardPurge, manifestSync] = await Promise.all([
+      consolidateAndValidateVault150(env),
+      hardPurgeInactiveVault161(env),
+      syncSystemEntitiesAndModels161(env),
+    ]);
+    return Response.json({ ok: true, version: "1.6.1", ...report, ...hardPurge, ...manifestSync });
   }
 
   if (body.action === "BACKFILL_BIOLAB_HISTORY") {
     const report = await backfillBiolabHistoryFromR2_160(env);
-    return Response.json({ version: "1.6.0", ...report });
+    return Response.json({ version: "1.6.1", ...report });
   }
 
   if (body.action === "PURGE_QA_PROBES") {
     const res = await purgeQaProbes160(env, body.probe_tag || null);
+    const hardPurged = await hardPurgeInactiveVault161(env);
     return Response.json({
       ok: true,
-      version: "1.6.0",
+      version: "1.6.1",
       purged_qa_rows: res.total_purged,
       ...res,
+      ...hardPurged,
     });
+  }
+
+  if (body.action === "HARD_PURGE_INACTIVE_VECTORS") {
+    const res = await hardPurgeInactiveVault161(env);
+    return Response.json({ ok: true, version: "1.6.1", ...res });
+  }
+
+  if (body.action === "SYNC_SYSTEM_MANIFEST") {
+    const res = await syncSystemEntitiesAndModels161(env);
+    return Response.json({ ok: true, version: "1.6.1", ...res });
+  }
+
+  if (body.action === "RUN_RETRIEVAL_EVAL") {
+    const res = await runRetrievalEval161(env);
+    return Response.json({ version: "1.6.1", ...res });
   }
 
   if (body.action === "SET_PROVIDER_KEY" && body.provider && body.api_key?.trim()) {
@@ -171,7 +195,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       updated_at: new Date().toISOString(),
     });
     clearRosterCache142();
-    return Response.json({ ok: true, version: "1.6.0" });
+    return Response.json({ ok: true, version: "1.6.1" });
   }
 
   if (body.action === "UPDATE_DNA") {
@@ -181,7 +205,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       sbUpdate142(env, "core_dna_capsule", "id=eq.1", { dna_markdown: cleanDna, version: 16, updated_at: new Date().toISOString() }),
     ]);
     clearRosterCache142();
-    return Response.json({ ok: true, version: "1.6.0", dna_sterilized: true });
+    return Response.json({ ok: true, version: "1.6.1", dna_sterilized: true });
   }
 
   if (body.action === "ADD_HABIT") {
@@ -260,5 +284,5 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     return Response.json({ ok: true });
   }
 
-  return Response.json({ ok: true, version: "1.6.0" });
+  return Response.json({ ok: true, version: "1.6.1" });
 };

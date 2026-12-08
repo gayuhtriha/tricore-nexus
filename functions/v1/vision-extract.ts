@@ -11,16 +11,16 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const { request, env, data } = context;
   const { body, prompt } = await readBodyAndPromptUniversal142(request, data);
 
-  const r2Key = String(body.r2_key || body.r2_source_key || "").trim();
+  const r2Key = String(body.r2_key || body.r2_source_key || body.r2_object_key || "").trim();
   if (!r2Key) {
     return Response.json(
-      { ok: false, error: "MISSING_R2_KEY", reason: "Sertakan r2_key pada prefix uploads/ atau artifacts/.", version: "1.6.0" },
+      { ok: false, error: "MISSING_R2_KEY", reason: "Sertakan r2_key pada prefix uploads/ atau artifacts/.", version: "1.6.1" },
       { status: 400 }
     );
   }
   if (!isAllowedPublicR2Key160(r2Key)) {
     return Response.json(
-      { ok: false, error: "FORBIDDEN_R2_PREFIX", reason: "Hanya prefix uploads/ dan artifacts/ yang diizinkan.", version: "1.6.0" },
+      { ok: false, error: "FORBIDDEN_R2_PREFIX", reason: "Hanya prefix uploads/ dan artifacts/ yang diizinkan.", version: "1.6.1" },
       { status: 403 }
     );
   }
@@ -28,7 +28,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const attachment = await resolveR2Attachment160(env.VAULT_R2, { r2Key });
   if (!attachment) {
     return Response.json(
-      { ok: false, error: "R2_OBJECT_NOT_FOUND_OR_UNSUPPORTED", r2_key: r2Key, version: "1.6.0" },
+      { ok: false, error: "R2_OBJECT_NOT_FOUND_OR_UNSUPPORTED", r2_key: r2Key, version: "1.6.1" },
       { status: 404 }
     );
   }
@@ -37,7 +37,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   if (parseOnly) {
     return Response.json({
       ok: true,
-      version: "1.6.0",
+      version: "1.6.1",
       r2_key: attachment.r2Key,
       kind: attachment.kind,
       mime_type: attachment.mimeType,
@@ -66,7 +66,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   return Response.json({
     ok: true,
-    version: "1.6.0",
+    version: "1.6.1",
     r2_key: attachment.r2Key,
     kind: attachment.kind,
     mime_type: attachment.mimeType,
