@@ -201,21 +201,26 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
           if (turnAbort.signal.aborted) return;
 
-          const wbTask = !out.zero_pii_firewall ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve();
-          const epTask =
-            surf !== "incognito_zero_pii"
-              ? captureEpisodicConversation170(env, q, out.answer, out.lead_model, surf)
-              : Promise.resolve({ captured: false });
-
-          const commitRace = await Promise.race([
-            Promise.all([memPromise, wbTask, epTask]),
-            new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 5800)),
+          const memRace = await Promise.race([
+            memPromise,
+            new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 4500)),
           ]);
           const memDone =
-            "timeout" in commitRace
+            "timeout" in memRace
               ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] }
-              : commitRace[0];
-          const epDone = "timeout" in commitRace ? { captured: false } : commitRace[2];
+              : memRace;
+          const isDelOp = (memDone.opSummary || []).some((op) => String(op).startsWith("DELETE"));
+
+          const postRace = await Promise.race([
+            Promise.all([
+              !out.zero_pii_firewall && !isDelOp ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve(),
+              surf !== "incognito_zero_pii" && !memDone.saved && !isDelOp
+                ? captureEpisodicConversation170(env, q, out.answer, out.lead_model, surf)
+                : Promise.resolve({ captured: false }),
+            ]),
+            new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 3500)),
+          ]);
+          const epDone = "timeout" in postRace ? { captured: false } : postRace[1];
           const anySaved = Boolean(memDone.saved || (epDone as any)?.captured);
           const mergedOps = [
             ...(memDone.opSummary || []),

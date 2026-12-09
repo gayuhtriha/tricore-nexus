@@ -101,18 +101,23 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
       await deltaChain;
 
-      const wbTask = !out.zero_pii_firewall ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve();
-      const epTask =
-        surf !== "incognito_zero_pii"
-          ? captureEpisodicConversation170(env, prompt, out.answer, out.lead_model, surf)
-          : Promise.resolve({ captured: false });
-
-      const raced = await Promise.race([
-        Promise.all([memPromise, wbTask, epTask]),
-        new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 5800)),
+      const memRaced = await Promise.race([
+        memPromise,
+        new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 4500)),
       ]);
-      const memDone = "timeout" in raced ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] } : raced[0];
-      const epDone = "timeout" in raced ? { captured: false } : raced[2];
+      const memDone = "timeout" in memRaced ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] } : memRaced;
+      const isDelOp = (memDone.opSummary || []).some((op) => String(op).startsWith("DELETE"));
+
+      const postRaced = await Promise.race([
+        Promise.all([
+          !out.zero_pii_firewall && !isDelOp ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve(),
+          surf !== "incognito_zero_pii" && !memDone.saved && !isDelOp
+            ? captureEpisodicConversation170(env, prompt, out.answer, out.lead_model, surf)
+            : Promise.resolve({ captured: false }),
+        ]),
+        new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 3500)),
+      ]);
+      const epDone = "timeout" in postRaced ? { captured: false } : postRaced[1];
       const anySaved = Boolean(memDone.saved || (epDone as any)?.captured);
       const mergedOps = [
         ...(memDone.opSummary || []),

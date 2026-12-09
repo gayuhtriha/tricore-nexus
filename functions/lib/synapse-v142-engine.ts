@@ -679,8 +679,8 @@ export function routeModel150(
   const isMicro = /\b(bandingkan|komparasi|mana\s+lebih\s+baik|pilih\s+mana|vs|versus|trade-?off)\b/i.test(cleanQueryForRouting);
   const isDeepReasoning =
     source !== "voice" &&
-    (/\b(audit|analisis|bedah|blueprint|evaluasi|strategi|rancang|desain|kenapa|mengapa|jelaskan\s+mendalam|korelasikan|sintesis|debug|perbaiki|arsitektur)\b/i.test(cleanQueryForRouting) ||
-      cleanQueryForRouting.length >= 115);
+    (/\b(audit|analisis|bedah|blueprint|evaluasi|strategi|rancang|desain|jelaskan\s+mendalam|korelasikan|sintesis|debug|perbaiki|arsitektur)\b/i.test(cleanQueryForRouting) ||
+      cleanQueryForRouting.length >= 165);
   const isHeavy = isDeepReasoning && cleanQueryForRouting.length >= 42;
 
   if (!isAuto) {
@@ -2270,25 +2270,41 @@ export async function runEpistemicMemoryLifecycle150(
     if (op === "NOOP") continue;
 
     if (op === "DELETE_TOPIC") {
-      const kws = Array.isArray(item?.topic_keywords)
-        ? item.topic_keywords.map((k: any) => String(k).toLowerCase().trim()).filter((k: string) => k.length >= 3)
-        : [];
+      const genericStop = new Set(["project", "proyek", "catatan", "memori", "topik", "data", "info", "aturan", "jadwal", "rutinitas", "kebiasaan"]);
+      const rawKwInput = [
+        ...(Array.isArray(item?.topic_keywords) ? item.topic_keywords : []),
+        ...uNoQa
+          .replace(/^(?:tolong|mohon|coba)?\s*(?:hapus|lupakan|buang|bersihkan)\s+(?:dan\s+(?:hapus|lupakan)\s+)?(?:catatan|memori|data|info)?\s*(?:soal|tentang|mengenai)?\s*/i, "")
+          .replace(/\b(?:tadi|barusan|dari\s+memori|di\s+memori)\b/gi, " ")
+          .split(/[\s\-_/.,;:]+/),
+      ];
+      const kws = Array.from(
+        new Set(
+          rawKwInput
+            .flatMap((k: any) => String(k).toLowerCase().split(/[\s\-_/.,;:]+/))
+            .map((w: string) => w.replace(/[^a-z0-9]/g, "").trim())
+            .filter((w: string) => w.length >= 4 && !genericStop.has(w))
+        )
+      ).slice(0, 5);
+
       for (const h of existingHabits) {
         const meta = parseHabitMeta150(h.rule_statement);
         if (meta.pinned && !explicitCommit && !isDeleteCmd) continue;
         const matchId = item?.target_id && String(h.id) === String(item.target_id);
-        const matchKw = kws.length > 0 && kws.every((kw: string) => meta.cleanFact.toLowerCase().includes(kw));
+        const matchKw = kws.length > 0 && kws.some((kw: string) => meta.cleanFact.toLowerCase().includes(kw));
         if (matchId || matchKw) {
           await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
         }
       }
       for (const v of existingVaultNotes) {
         const lowV = `${v.title} ${v.distilled_summary}`.toLowerCase();
-        if (kws.length > 0 && kws.some((kw: string) => kw.length >= 4 && lowV.includes(kw))) {
+        if (kws.length > 0 && kws.some((kw: string) => lowV.includes(kw))) {
           await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
         }
       }
       if (kws.length > 0) {
+        const orClauses = kws.map((kw) => `title.ilike.*${encodeURIComponent(kw)}*,distilled_summary.ilike.*${encodeURIComponent(kw)}*`).join(",");
+        await sbUpdate142(env, "vault_items", `is_active=eq.true&category=neq.BIOLAB_REPORT&or=(${orClauses})`, { is_active: false }).catch(() => {});
         try {
           const [optRaw, wbRaw] = await Promise.all([
             env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15"),
