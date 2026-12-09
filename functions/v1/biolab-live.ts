@@ -13,8 +13,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
     return Response.json({
       ok: true,
       endpoint: "/v1/biolab-live",
-      protocol: "wss-nexus-synapse-v1.7.1",
-      version: "1.7.1",
+      protocol: "wss-nexus-synapse-v1.8.0",
+      version: "1.8.0",
     });
   }
 
@@ -50,8 +50,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
   send({
     type: "SESSION_READY",
     session_id: "ws_" + Date.now(),
-    protocol: "wss-nexus-synapse-v1.7.1",
-    version: "1.7.1",
+    protocol: "wss-nexus-synapse-v1.8.0",
+    version: "1.8.0",
     direct_mode: true,
     readiness_index: liveReadiness,
     biolab_metric_date: liveMetricDate,
@@ -173,6 +173,7 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
                 .filter(Boolean)
                 .join("\n") || null,
             r2Key,
+            clientLinkPreviews: msg.client_link_previews,
             history: Array.isArray(msg.history) && msg.history.length > 0 ? msg.history : history,
             signal: turnAbort.signal,
             onTokenDelta: (delta, cleanSnapshot, ttfbMs) => {
@@ -236,10 +237,12 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             type: "TURN_DONE",
             turn_id: turnId,
             trace_id: traceId,
-            version: "1.7.1",
+            version: "1.8.0",
             answer: out.answer,
             tts_summary: out.tts_summary,
             visual_blocks: out.visual_blocks,
+            android_actions: out.android_actions,
+            links_read: out.links_read,
             lead_model: out.lead_model,
             routed_tier: out.routed_tier,
             zero_pii_firewall: out.zero_pii_firewall,

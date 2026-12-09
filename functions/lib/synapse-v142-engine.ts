@@ -6,6 +6,12 @@ import {
   wrapUntrustedDocument161,
 } from "./cognitive";
 import {
+  detectAndroidActionIntents180,
+  evaluateDeterministicMath180,
+  readExternalLinksMultiPlatform180,
+  rerankDynamicMemoriesBge180,
+} from "./native-tools-v180";
+import {
   isAllowedPublicR2Key160,
   resolveR2Attachment160,
   type R2Attachment160,
@@ -570,7 +576,7 @@ export async function recordWalletTelemetry160(
         : 0;
 
     const next = {
-      version: "1.7.1",
+      version: "1.8.0",
       updated_at: new Date().toISOString(),
       anthropic_budget_usd: anthropicBudget,
       openai_budget_usd: openaiBudget,
@@ -817,7 +823,7 @@ export function buildDailyHealthVectorNarrative170(row: {
       sport: row.sport ?? null,
       tags,
       daily_biolab_vector: true,
-      version: "1.7.1",
+      version: "1.8.0",
     },
   };
 }
@@ -1474,7 +1480,7 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
   };
 }
 
-function parseHabitMeta150(stmt: string): { pinned: boolean; topicKey: string | null; version: number; cleanFact: string } {
+export function parseHabitMeta150(stmt: string): { pinned: boolean; topicKey: string | null; version: number; cleanFact: string } {
   let s = String(stmt || "").trim();
   const pinned = s.includes("[PINNED]");
   s = s.replace(/\[PINNED\]\s*/gi, "");
@@ -1856,8 +1862,11 @@ export async function loadContext150(
     .filter(Boolean)
     .join("\n\n");
 
+  const rerankedDynamicLines =
+    dynamicLines.length > 3 ? await rerankDynamicMemoriesBge180(env, prompt, dynamicLines) : dynamicLines;
+
   const dynamicMemoryText = [
-    dynamicLines.length ? `Konteks Semantik Spesifik Pertanyaan Ini:\n${dynamicLines.join("\n")}` : "",
+    rerankedDynamicLines.length ? `Konteks Semantik Spesifik Pertanyaan Ini ( Terurut BGE Neural Reranker ):\n${rerankedDynamicLines.join("\n")}` : "",
     recentCrossSurfaceBlock,
   ]
     .filter(Boolean)
@@ -1938,7 +1947,7 @@ function buildProviderUserContent160(
   return parts;
 }
 
-async function callOneModel142(
+export async function callOneModel142(
   cand: RuntimeCandidate,
   staticConstitutionBlock: string,
   semiStaticMemoryBioBlock: string,
@@ -2147,6 +2156,14 @@ export async function runEpistemicMemoryLifecycle150(
 
   if (isPureRecallOrGeneralQuestion) return { saved: false, opSummary: [], facts: [] };
   if (!hasPersonalOrCorrectionSignal && wordCount < 5) return { saved: false, opSummary: [], facts: [] };
+
+  if (
+    !explicitCommit &&
+    detectAndroidActionIntents180(u).length > 0 &&
+    !/\b(rutin|setiap\s+hari|selalu|biasanya|jadwal\s+kerja\s+rutin)\b/i.test(u)
+  ) {
+    return { saved: false, opSummary: [], facts: [] };
+  }
 
   const isTransientOneOff =
     /\b(hari\s+ini\s+(?:aja|saja)|khusus\s+hari\s+ini|cuma\s+hari\s+ini|kebetulan\s+tadi|sementara\s+hari\s+ini)\b/i.test(u) &&
@@ -2872,7 +2889,7 @@ export async function captureEpisodicConversation170(
           role: "system",
           content:
             "Kamu kurator memori episodik asisten pribadi Gayuh. Rangkum inti percakapan (topik belajar, keputusan kerja/teknis, cerita hidup/rutinitas, atau evaluasi kesehatan) menjadi 1 objek JSON murni tanpa teks lain: " +
-            '{"worth_saving":true,"topic_slug":"2_sampai_4_kata_snake_case","category":"TECH_RESEARCH|CODE_DEBUG|IDEA_SPARK|EVENT_TASK|PERSONAL_NOTE","title":"Judul Spesifik <=70 karakter","summary":"Intisari 1-2 kalimat padat apa yang dipelajari/dibahas/diceritakan oleh Gayuh"}. ' +
+            '{"worth_saving":true,"topic_slug":"2_sampai_4_kata_snake_case","category":"TECH_RESEARCH|CODE_DEBUG|IDEA_SPARK|EVENT_TASK|PERSONAL_NOTE","title":"Judul Spesifik <=68 karakter","summary":"Intisari 1-2 kalimat padat apa yang dipelajari/dibahas oleh Gayuh","key_points":["Poin mekanisme/konsep 1","Poin mekanisme/konsep 2"],"related_topics":["Konsep Terkait 1","Konsep Terkait 2"]}. ' +
             'Jika hanya basa-basi sepele atau murni pertanyaan cek memori yang belum ada isinya, kembalikan {"worth_saving":false}. Dilarang menyebut merek smartphone.',
         },
         {
@@ -2927,6 +2944,10 @@ export async function captureEpisodicConversation170(
         distilled_summary: cleanSummary,
         structured_data: {
           episodic_conversation: true,
+          wiki_page: true,
+          wiki_title: String(parsed.title || slug).replace(PHONE_TOKEN_SCRUB_RE, "").trim().slice(0, 72),
+          key_points: Array.isArray(parsed.key_points) ? parsed.key_points.slice(0, 4) : [],
+          related_topics: Array.isArray(parsed.related_topics) ? parsed.related_topics.slice(0, 4) : [],
           topic_key: `ep_${slug}`,
           topic_slug: slug,
           wib_date: wibDateIso,
@@ -2934,7 +2955,7 @@ export async function captureEpisodicConversation170(
           model: usedModel,
           readiness_at_turn: coach?.readinessToday ?? null,
           trend_at_turn: coach?.trendCode ?? null,
-          version: "1.7.1",
+          version: "1.8.0",
         },
         deliverable_manifest: [],
         r2_source_key: null,
@@ -3093,7 +3114,7 @@ export async function composeHolisticProactiveCoach170(
 
   const payload = {
     id: `coach_${slot}_${coach?.metricDate || "today"}`,
-    version: "1.7.1",
+    version: "1.8.0",
     created_at: new Date().toISOString(),
     slot,
     trend_code: trendCode,
@@ -3214,6 +3235,7 @@ export async function runChatTurn150(
     source?: "voice" | "text";
     extraContext?: string | null;
     r2Key?: string | null;
+    clientLinkPreviews?: unknown;
     history?: Array<{ role: string; content: string }>;
   }
 ) {
@@ -3236,10 +3258,21 @@ export async function runChatTurn150(
   const prelimPrivate = !isIncognito;
   const needBio = prelimPrivate && (isHealthSurface || BIO_TOPIC_RE.test(params.prompt));
 
-  const [ctx, r2Attachment] = await Promise.all([
+  const [ctx, r2Attachment, linkExtract] = await Promise.all([
     loadContext150(env, params.prompt, prelimPrivate, needBio, hasClientHistory),
     attachmentPromise,
+    readExternalLinksMultiPlatform180(params.prompt, params.clientLinkPreviews).catch(() => ({ contextBlock: "", links: [] })),
   ]);
+  const mathVerification = evaluateDeterministicMath180(params.prompt);
+  const androidActions = detectAndroidActionIntents180(params.prompt);
+  const androidActionsContext =
+    androidActions.length > 0
+      ? `[KARTU AKSI NATIVE ANDROID SUDAH DITAMPILKAN DI LAYAR HP GAYUH (${androidActions.map((a) => `${a.type}: ${a.title} - ${a.subtitle}`).join(" | ")})]: Konfirmasi dengan hangat dan ringkas bahwa kartu tombol 1-ketuk sudah siap ditekan di bawah jawaban ini.`
+      : "";
+  const mergedExtraContext180 =
+    [params.extraContext || "", linkExtract.contextBlock, mathVerification || "", androidActionsContext]
+      .filter(Boolean)
+      .join("\n\n") || null;
 
   const route = routeModel150(
     params.prompt,
@@ -3276,7 +3309,7 @@ export async function runChatTurn150(
       staticMemoryText: ctx.staticMemoryText,
       dynamicMemoryText: ctx.dynamicMemoryText,
       bioText: ctx.bioText,
-      extraContext: params.extraContext,
+      extraContext: mergedExtraContext180,
       history: params.history,
     });
 
@@ -3374,11 +3407,13 @@ export async function runChatTurn150(
 
   return {
     ok: true,
-    version: "1.7.1",
+    version: "1.8.0",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
     visual_blocks: visualBlocks,
+    android_actions: androidActions,
+    links_read: linkExtract.links.map((l) => ({ url: l.url, platform: l.platform, label: l.title, method: l.source_method })),
     lead_model: res.usedModelId,
     routed_tier: route.tier,
     zero_pii_firewall: !effectivePrivate,
@@ -3656,6 +3691,7 @@ export async function streamChatTurn160(
     source?: "voice" | "text";
     extraContext?: string | null;
     r2Key?: string | null;
+    clientLinkPreviews?: unknown;
     history?: Array<{ role: string; content: string }>;
     signal?: AbortSignal;
     onTokenDelta?: (delta: string, cleanSnapshot: string, ttfbMs: number) => void;
@@ -3673,7 +3709,7 @@ export async function streamChatTurn160(
   const hasClientHistory = Array.isArray(params.history) && params.history.length > 0;
 
   const prelimPrivate = !isIncognito;
-  const [ctx, r2Attachment] = await Promise.all([
+  const [ctx, r2Attachment, linkExtract] = await Promise.all([
     loadContext150(
       env,
       params.prompt,
@@ -3686,7 +3722,18 @@ export async function streamChatTurn160(
       extraContext: params.extraContext,
       prompt: params.prompt,
     }).catch(() => null),
+    readExternalLinksMultiPlatform180(params.prompt, params.clientLinkPreviews).catch(() => ({ contextBlock: "", links: [] })),
   ]);
+  const mathVerification = evaluateDeterministicMath180(params.prompt);
+  const androidActions = detectAndroidActionIntents180(params.prompt);
+  const androidActionsContext =
+    androidActions.length > 0
+      ? `[KARTU AKSI NATIVE ANDROID SUDAH DITAMPILKAN DI LAYAR HP GAYUH (${androidActions.map((a) => `${a.type}: ${a.title} - ${a.subtitle}`).join(" | ")})]: Konfirmasi secara alami bahwa kartu tombol 1-ketuk sudah siap ditekan di bawah jawaban.`
+      : "";
+  const mergedExtraContextStream180 =
+    [params.extraContext || "", linkExtract.contextBlock, mathVerification || "", androidActionsContext]
+      .filter(Boolean)
+      .join("\n\n") || null;
 
   const route = routeModel150(
     params.prompt,
@@ -3718,7 +3765,7 @@ export async function streamChatTurn160(
       staticMemoryText: ctx.staticMemoryText,
       dynamicMemoryText: ctx.dynamicMemoryText,
       bioText: ctx.bioText,
-      extraContext: params.extraContext,
+      extraContext: mergedExtraContextStream180,
       history: params.history,
     });
 
@@ -3784,6 +3831,7 @@ export async function streamChatTurn160(
       source: params.source,
       extraContext: params.extraContext,
       r2Key: params.r2Key,
+      clientLinkPreviews: params.clientLinkPreviews,
       history: params.history,
     });
     if (!ttfbMs) ttfbMs = Date.now() - t0;
@@ -3811,11 +3859,13 @@ export async function streamChatTurn160(
 
   return {
     ok: true,
-    version: "1.7.1",
+    version: "1.8.0",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
     visual_blocks: visualBlocks,
+    android_actions: androidActions,
+    links_read: linkExtract.links.map((l) => ({ url: l.url, platform: l.platform, label: l.title, method: l.source_method })),
     lead_model: res.usedModelId,
     routed_tier: route.tier,
     zero_pii_firewall: !effectivePrivate,

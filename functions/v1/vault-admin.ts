@@ -100,8 +100,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
   return Response.json({
     ok: true,
-    version: "1.7.1",
-    architecture: "sovereign-llm-agnostic-vector-v1.7.1",
+    version: "1.8.0",
+    architecture: "sovereign-llm-agnostic-vector-v1.8.0",
     biolab_kv_state: kvBioState ? JSON.parse(kvBioState) : null,
     biolab_history_summary: kvHistSeries ? JSON.parse(kvHistSeries) : null,
     biolab_total_days: bioRaw.length,
@@ -140,7 +140,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
           ok: false,
           error: "FORBIDDEN_AUTH_TIER",
           reason: "Mutasi kunci provider dan CORE_DNA wajib menggunakan autentikasi HMAC-SHA256 perangkat utama.",
-          version: "1.7.1",
+          version: "1.8.0",
         },
         { status: 403 }
       );
@@ -158,12 +158,12 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       hardPurgeInactiveVault161(env),
       syncSystemEntitiesAndModels161(env),
     ]);
-    return Response.json({ ok: true, version: "1.7.1", ...report, ...hardPurge, ...manifestSync });
+    return Response.json({ ok: true, version: "1.8.0", ...report, ...hardPurge, ...manifestSync });
   }
 
   if (body.action === "BACKFILL_BIOLAB_HISTORY") {
     const report = await backfillBiolabHistoryFromR2_160(env);
-    return Response.json({ version: "1.7.1", ...report });
+    return Response.json({ version: "1.8.0", ...report });
   }
 
   if (body.action === "PURGE_QA_PROBES") {
@@ -171,7 +171,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     const hardPurged = await hardPurgeInactiveVault161(env);
     return Response.json({
       ok: true,
-      version: "1.7.1",
+      version: "1.8.0",
       purged_qa_rows: res.total_purged,
       ...res,
       ...hardPurged,
@@ -180,17 +180,17 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   if (body.action === "HARD_PURGE_INACTIVE_VECTORS") {
     const res = await hardPurgeInactiveVault161(env);
-    return Response.json({ ok: true, version: "1.7.1", ...res });
+    return Response.json({ ok: true, version: "1.8.0", ...res });
   }
 
   if (body.action === "SYNC_SYSTEM_MANIFEST") {
     const res = await syncSystemEntitiesAndModels161(env);
-    return Response.json({ ok: true, version: "1.7.1", ...res });
+    return Response.json({ ok: true, version: "1.8.0", ...res });
   }
 
   if (body.action === "RUN_RETRIEVAL_EVAL") {
     const res = await runRetrievalEval161(env);
-    return Response.json({ version: "1.7.1", ...res });
+    return Response.json({ version: "1.8.0", ...res });
   }
 
   if (body.action === "SET_PROVIDER_KEY" && body.provider && body.api_key?.trim()) {
@@ -203,7 +203,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       updated_at: new Date().toISOString(),
     });
     clearRosterCache142();
-    return Response.json({ ok: true, version: "1.7.1" });
+    return Response.json({ ok: true, version: "1.8.0" });
   }
 
   if (body.action === "UPDATE_DNA") {
@@ -213,7 +213,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       sbUpdate142(env, "core_dna_capsule", "id=eq.1", { dna_markdown: cleanDna, version: 16, updated_at: new Date().toISOString() }),
     ]);
     clearRosterCache142();
-    return Response.json({ ok: true, version: "1.7.1", dna_sterilized: true });
+    return Response.json({ ok: true, version: "1.8.0", dna_sterilized: true });
   }
 
   if (body.action === "ADD_HABIT") {
@@ -292,5 +292,5 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     return Response.json({ ok: true });
   }
 
-  return Response.json({ ok: true, version: "1.7.1" });
+  return Response.json({ ok: true, version: "1.8.0" });
 };

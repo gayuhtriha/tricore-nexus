@@ -15,7 +15,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   if (!prompt) {
     return Response.json(
-      { ok: false, error: "EMPTY_PROMPT", version: "1.7.1", received_keys: Object.keys(body || {}) },
+      { ok: false, error: "EMPTY_PROMPT", version: "1.8.0", received_keys: Object.keys(body || {}) },
       { status: 400 }
     );
   }
@@ -50,6 +50,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
         .filter(Boolean)
         .join("\n") || null,
     r2Key,
+    clientLinkPreviews: body.client_link_previews,
     history: Array.isArray(body.history) ? body.history : [],
   });
 
@@ -82,7 +83,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       critic_model: out.routed_tier.toLowerCase(),
       event_status: "OK",
       latency_ms: out.latency_ms,
-      summary: `[v1.7.1${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
+      summary: `[v1.8.0${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
       resolved: true,
     }),
   ]);
