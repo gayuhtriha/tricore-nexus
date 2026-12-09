@@ -101,17 +101,31 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
       await deltaChain;
 
+      const wbTask = !out.zero_pii_firewall ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve();
+      const epTask =
+        surf !== "incognito_zero_pii"
+          ? captureEpisodicConversation170(env, prompt, out.answer, out.lead_model, surf)
+          : Promise.resolve({ captured: false });
+
       const raced = await Promise.race([
-        memPromise,
+        Promise.all([memPromise, wbTask, epTask]),
         new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 5800)),
       ]);
-      const memDone = "timeout" in raced ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] } : raced;
+      const memDone = "timeout" in raced ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] } : raced[0];
+      const epDone = "timeout" in raced ? { captured: false } : raced[2];
+      const anySaved = Boolean(memDone.saved || (epDone as any)?.captured);
+      const mergedOps = [
+        ...(memDone.opSummary || []),
+        ...((epDone as any)?.captured && (!memDone.opSummary || memDone.opSummary.length === 0)
+          ? [`EPISODIC:${(epDone as any).topic_slug || "diskusi"}:v1`]
+          : []),
+      ];
 
-      if (memDone.saved || memDone.opSummary.length > 0) {
+      if (anySaved || mergedOps.length > 0) {
         await emitEvent("MEMORY_COMMITTED", {
           trace_id: traceId,
-          memory_saved: memDone.saved,
-          memory_ops: memDone.opSummary,
+          memory_saved: anySaved,
+          memory_ops: mergedOps,
           saved_facts: memDone.facts,
         });
       }
@@ -120,15 +134,12 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
         ...out,
         trace_id: traceId,
         badge: out.lead_model,
-        memory_saved: memDone.saved,
-        memory_ops: memDone.opSummary,
+        memory_saved: anySaved,
+        memory_ops: mergedOps,
         saved_facts: memDone.facts,
       });
 
       const bg = Promise.allSettled([
-        memPromise,
-        !out.zero_pii_firewall ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve(),
-        surf !== "incognito_zero_pii" ? captureEpisodicConversation170(env, prompt, out.answer, out.lead_model, surf) : Promise.resolve(),
         sbInsert142(env, "system_audit_ledger", {
           trace_id: traceId,
           lead_model: out.lead_model,
