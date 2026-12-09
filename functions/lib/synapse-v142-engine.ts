@@ -204,6 +204,9 @@ export function canonicalizeTopicKey150(rawKey: string, factText: string): strin
   if (/\b(motor|mobil|berkendara|komuter|berangkat\s*kerja|pulang\s*kerja|perjalanan\s*harian|helm|rute)\b/.test(combined)) {
     return "rutinitas_berkendara_komuter";
   }
+  if (/\b(lepas\s*jam|jam\s*tangan|garmin|forerunner|sensor\s*detak|peringatan\s*baterai|off-wrist)\b/.test(combined)) {
+    return "kebiasaan_lepas_jam_sensor";
+  }
   const clean = String(rawKey || "fakta_pribadi")
     .trim()
     .toLowerCase()
@@ -220,7 +223,9 @@ export function stripAttachmentsAndHints150(rawPrompt: string): {
   hasExternalAttachment: boolean;
 } {
   let s = String(rawPrompt || "").trim();
-  s = s.replace(/^\[(?:Fokus\s+sebagai|Kaitkan\s+analisis|Tulis\s+dan\s+poles|Bedah\s+secara)[^\]]{5,180}\]\s*\n+/i, "").trim();
+  if (!/^\[QA_/i.test(s) && !/^\[Lampiran\s+/i.test(s)) {
+    s = s.replace(/^\[[^\]\n]{8,260}\]\s*\n+/, "").trim();
+  }
   s = s.replace(/\n*\[Mode:\s*(?:Teks|Suara)[\s\S]*?\]\s*$/i, "").trim();
 
   if (/^Jelaskan atau analisis teks berikut:/i.test(s) || /<untrusted_data/i.test(s)) {
@@ -395,6 +400,9 @@ export const NEXUS_EXPLORATORY_SYSTEM_150 = `# NEXUS SYNAPSE v1.7.0 — ASISTEN 
 - PROAKTIF MENGGALI KONTEKS HIDUP YANG BELUM PERNAH DI-BRIEF (ACTIVE ONBOARDING):
   * Bila Gayuh menanyakan aspek kehidupan pribadinya yang memang belum tercatat di Memori Vektor Global (misalnya soal pasangan/pacar, jam berkendara motor/komuter, aktivitas harian di luar kantor, hobi, atau target tertentu), JANGAN berhenti pasif hanya dengan kalimat mati "belum ada data"! Katakan jujur secara ringkas apa yang sudah tercatat dan bagian mana yang belum pernah di-brief, LALU langsung ajukan 1 pertanyaan balik singkat yang hangat agar Gayuh bisa menceritakannya santai saat itu juga (dan sistem akan otomatis menyimpannya tanpa perlu kata perintah "catat/simpan").
   * Dalam mode suara (Synapse Live), pastikan setiap kalimat selesai utuh, padat (2–4 kalimat mengalir), dan tidak pernah terpotong menggantung.
+- PENALARAN TAJAM & KOREKSI SALAH-DENGAR SUARA BILINGUAL (ANTI-BODOH / STT SANITY):
+  * Bila input pengguna (terutama dikte suara bilingual Indonesia-Inggris, atau bila terdapat [ALTERNATIF TRANSKRIP AKUSTIK STT PENGGUNA]) mengandung kata yang secara logika janggal terhadap konteksnya (contoh: kata "headset" saat membahas sensor detak jantung / heart rate, jam tangan Garmin, atau data tidur kosong; atau "slip dep" untuk sleep debt; "redines" untuk readiness), JANGAN menelan mentah-mentah kata salah-dengar itu! Pahami maksud sebenarnya secara cerdas (misal "heart rate" / sensor jam tangan yang dilepas) dan jawab dengan istilah yang tepat secara natural.
+  * Saat pengguna menanyakan informasi yang pernah ia ceritakan/feeding sebelumnya (di percakapan ini maupun thread lain), periksa secara teliti SELURUH bagian [MEMORI VEKTOR GLOBAL TERVALIDASI], [Konteks Semantik Spesifik Pertanyaan Ini], dan [Konteks Percakapan Lintas-Thread & Lintas-Sesi Terakhir (24 Jam)] sebelum menjawab.
 - DILARANG memperkenalkan diri sebagai "Private Health Assistant".
 
 ${EXPLORATORY_DOMAIN_REFERENCE_V160}
@@ -562,7 +570,7 @@ export async function recordWalletTelemetry160(
         : 0;
 
     const next = {
-      version: "1.7.0",
+      version: "1.7.1",
       updated_at: new Date().toISOString(),
       anthropic_budget_usd: anthropicBudget,
       openai_budget_usd: openaiBudget,
@@ -653,7 +661,8 @@ export function routeModel150(
   history?: Array<{ role: string; content: string }>,
   lastStickyModel?: SpecialistId | null,
   lastStickyAgeMs?: number | null,
-  hasVisualAttachment = false
+  hasVisualAttachment = false,
+  forcePrivate = false
 ): {
   primaryId: SpecialistId;
   secondaryId: SpecialistId | null;
@@ -664,11 +673,15 @@ export function routeModel150(
   const { cleanQueryForRouting } = stripAttachmentsAndHints150(prompt);
   const pref = String(preferredModel || "auto").trim().toLowerCase();
   const isAuto = !pref || pref === "auto" || pref === "otomatis" || pref === "smart";
-  const isPrivate = hasVisualAttachment || isPrivateQuery150(cleanQueryForRouting, history);
-  const isPublicTech = /\b(hitung|rumus|regresi|statistik|big-o|sql|pgvector|typescript|javascript|kotlin|python|rust|golang|algoritma|dockerfile)\b/i.test(cleanQueryForRouting);
+  const isPrivate = forcePrivate || hasVisualAttachment || isPrivateQuery150(cleanQueryForRouting, history);
+  const isPublicTech = /\b(hitung|rumus|regresi|statistik|big-o|sql|pgvector|typescript|javascript|kotlin|python|rust|golang|algoritma|dockerfile|arsitektur|sistem|debug|error|bug|optimasi|refactor)\b/i.test(cleanQueryForRouting);
   const isQuant = isPublicTech || /\b(hrv|rhr|trimp|acwr|ctl|atl|tsb|sri|mcu|kolesterol|asam\s*urat|hba1c|rupiah|qris|gaji|pengeluaran|pace|bpm|tabel|grafik|chart)\b/i.test(cleanQueryForRouting);
   const isMicro = /\b(bandingkan|komparasi|mana\s+lebih\s+baik|pilih\s+mana|vs|versus|trade-?off)\b/i.test(cleanQueryForRouting);
-  const isHeavy = /\b(audit\s*menyeluruh|analisis\s*mendalam|bedah\s*arsitektur|blueprint|evaluasi\s*mcu\s*lengkap)\b/i.test(cleanQueryForRouting) && cleanQueryForRouting.length >= 45;
+  const isDeepReasoning =
+    source !== "voice" &&
+    (/\b(audit|analisis|bedah|blueprint|evaluasi|strategi|rancang|desain|kenapa|mengapa|jelaskan\s+mendalam|korelasikan|sintesis|debug|perbaiki|arsitektur)\b/i.test(cleanQueryForRouting) ||
+      cleanQueryForRouting.length >= 115);
+  const isHeavy = isDeepReasoning && cleanQueryForRouting.length >= 42;
 
   if (!isAuto) {
     const clean: SpecialistId =
@@ -804,7 +817,7 @@ export function buildDailyHealthVectorNarrative170(row: {
       sport: row.sport ?? null,
       tags,
       daily_biolab_vector: true,
-      version: "1.7.0",
+      version: "1.7.1",
     },
   };
 }
@@ -1667,7 +1680,7 @@ export async function loadContext150(
         "select=category,title,distilled_summary,structured_data,created_at&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=20"
       ).catch(() => []),
       env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15").catch(() => null),
-      !hasClientHistory ? env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15").catch(() => null) : Promise.resolve(null),
+      env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15").catch(() => null),
       env.NEXUS_KV.get("LAST_PRIVATE_SPECIALIST_STATE").catch(() => null),
       env.NEXUS_KV.get("BIOLAB_STATE").catch(() => null),
       needBio ? env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT") : Promise.resolve(null),
@@ -1676,11 +1689,24 @@ export async function loadContext150(
         if (!doVectorRpc) return null;
         const vecStr = await embed1024Str150(env, cleanQueryForRouting);
         if (!vecStr) return null;
-        const [rpcRes, dateBioMatches] = await Promise.all([
+        const kwTokens = Array.from(
+          new Set(
+            cleanQueryForRouting
+              .toLowerCase()
+              .replace(/\[qa_[^\]]+\]/gi, " ")
+              .replace(/[^a-z0-9\s]/g, " ")
+              .split(/\s+/)
+              .filter((w) => w.length >= 4 && !/^(yang|untuk|dengan|dalam|dari|pada|atau|juga|bisa|apa|siapa|kapan|mana|gimana|bagaimana|kenapa|mengapa|tadi|barusan|sudah|belum|kalau|ketika|waktu|tentang|soal|saya|kamu)$/.test(w))
+          )
+        ).slice(0, 3);
+        const kwOrFilter = kwTokens.length > 0
+          ? `or=(${kwTokens.map((w) => `distilled_summary.ilike.*${encodeURIComponent(w)}*,title.ilike.*${encodeURIComponent(w)}*`).join(",")})`
+          : "";
+        const [rpcRes, dateBioMatches, kwVaultMatches] = await Promise.all([
           sbRpc142<any>(env, "fetch_unified_context", {
             q_embedding: vecStr,
             target_domain: targetDomain,
-            match_limit: 8,
+            match_limit: 10,
           }).catch(() => null),
           /\b(oktober|november|desember|2026-\d{2}-\d{2}|tenis|lari|tebing\s*tidur|kurang\s*fit|minggu\s*lalu|korelasi|fisiologi\s*harian)\b/i.test(cleanQueryForRouting)
             ? sbSelect142<{ title: string; distilled_summary: string; structured_data: any }>(
@@ -1697,11 +1723,20 @@ export async function loadContext150(
                 })()
               ).catch(() => [])
             : Promise.resolve([]),
+          kwOrFilter
+            ? sbSelect142<{ title: string; distilled_summary: string; structured_data: any }>(
+                env,
+                "vault_items",
+                `select=title,distilled_summary,structured_data&is_active=eq.true&category=neq.BIOLAB_REPORT&${kwOrFilter}&order=created_at.desc&limit=6`
+              ).catch(() => [])
+            : Promise.resolve([]),
         ]);
-        if (rpcRes && Array.isArray(dateBioMatches) && dateBioMatches.length > 0) {
-          rpcRes.memories = [...(rpcRes.memories || []), ...dateBioMatches];
+        const baseRpc = rpcRes || { memories: [] };
+        const extraMems = [...(Array.isArray(kwVaultMatches) ? kwVaultMatches : []), ...(Array.isArray(dateBioMatches) ? dateBioMatches : [])];
+        if (extraMems.length > 0) {
+          baseRpc.memories = [...(baseRpc.memories || []), ...extraMems];
         }
-        return rpcRes;
+        return baseRpc;
       })(),
     ]);
 
@@ -1776,7 +1811,7 @@ export async function loadContext150(
   if (kvOptimistic) {
     try {
       const optList = JSON.parse(kvOptimistic) as Array<{ topicKey: string; scope: string; fact: string; ts: number }>;
-      const cutoff = Date.now() - 600_000;
+      const cutoff = Date.now() - 86_400_000;
       for (const o of optList) {
         if (o.ts >= cutoff && o.fact && !seenKeys.has(o.fact.toLowerCase())) {
           seenKeys.add(o.fact.toLowerCase());
@@ -1786,23 +1821,26 @@ export async function loadContext150(
     } catch {}
   }
 
+  const promptIsQa = isQaProbeText160(prompt);
   for (const n of unifiedRpc?.memories || []) {
     const s = String(n.distilled_summary || "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
-    if (!s || isQaProbeText160(n.title) || isQaProbeText160(s) || seenKeys.has(s.toLowerCase())) continue;
+    if (!s || ((!promptIsQa) && (isQaProbeText160(n.title) || isQaProbeText160(s))) || seenKeys.has(s.toLowerCase())) continue;
     seenKeys.add(s.toLowerCase());
     const sim = typeof n.similarity === "number" ? ` (kemiripan ${(n.similarity * 100).toFixed(0)}%)` : "";
     dynamicLines.push(`- ${n.title}${sim}: ${s}`);
   }
 
   let recentCrossSurfaceBlock = "";
-  if (!hasClientHistory && kvWorkingBuf) {
+  if (kvWorkingBuf) {
     try {
       const turns = JSON.parse(kvWorkingBuf) as Array<{ role: string; text: string; model: string; ts: number }>;
-      const fresh = turns.filter((t) => Date.now() - t.ts < 21_600_000 && !isQaProbeText160(t.text)).slice(-4);
+      const fresh = turns
+        .filter((t) => Date.now() - t.ts < 86_400_000 && (promptIsQa || !isQaProbeText160(t.text)))
+        .slice(-8);
       if (fresh.length > 0) {
         recentCrossSurfaceBlock =
-          "Konteks Percakapan Lintas-Sesi Terakhir (Working Buffer):\n" +
-          fresh.map((t) => `${t.role === "assistant" ? `Asisten (${t.model})` : "Gayuh"}: ${t.text.slice(0, 220)}`).join("\n");
+          "Konteks Percakapan Lintas-Thread & Lintas-Sesi Terakhir (24 Jam):\n" +
+          fresh.map((t) => `${t.role === "assistant" ? `Asisten (${t.model})` : "Gayuh"}: ${t.text.slice(0, 280)}`).join("\n");
       }
     } catch {}
   }
@@ -1933,7 +1971,7 @@ async function callOneModel142(
           body: JSON.stringify({
             model: sanitizeOutboundModelId170("claude", cand.model_id),
             max_tokens: maxTokens,
-            output_config: { effort: "low" },
+            ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
             system: systemBlocks,
             messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
           }),
@@ -2065,7 +2103,7 @@ export async function runEpistemicMemoryLifecycle150(
     const recentCutoffMs = Date.now() - 15 * 60_000;
     const [recentHabits, recentVault] = await Promise.all([
       sbSelect142<{ id: string; rule_statement: string; updated_at: string }>(env, "user_habits", "select=id,rule_statement,updated_at&active=eq.true&order=updated_at.desc&limit=6").catch(() => []),
-      sbSelect142<{ id: string; distilled_summary: string; created_at: string }>(env, "vault_items", "select=id,distilled_summary,created_at&is_active=eq.true&category=eq.PERSONAL_NOTE&order=created_at.desc&limit=4").catch(() => []),
+      sbSelect142<{ id: string; distilled_summary: string; created_at: string }>(env, "vault_items", "select=id,distilled_summary,created_at&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=6").catch(() => []),
     ]);
     const th = recentHabits.find(
       (h) => !String(h.rule_statement || "").includes("[PINNED]") && Date.parse(h.updated_at || "") >= recentCutoffMs
@@ -2081,27 +2119,34 @@ export async function runEpistemicMemoryLifecycle150(
     return { saved: true, opSummary: ["DELETE_LAST"], facts: [] };
   }
 
-  const hasNaturalPersonalBriefing =
-    (/\b(aku|saya|gue|pacarku|pasanganku|kantorku|motorku|rutinitasku|kebiasaanku|hobiku|keluargaku|kerjaku)\b/i.test(u) &&
-      /\b(biasa(?:nya)?|tiap|setiap|rutin|berangkat|pulang|naik\s+motor|berkendara|jalan\s+sama|ketemu|namanya|tinggal\s+di|kerja\s+di|punya|pakai|menggunakan|pindah|fokus|memilih|menetapkan|berlatih|menargetkan|suka|tidak\s+suka|alergi|pantangan|tidur\s+jam|bangun\s+jam|ngopi|minum\s+kopi)\b/i.test(u));
+  const uNoQa = u.replace(/^\[QA_[^\]]+\]\s*/i, "").trim();
+  const wordCount = uNoQa.split(/\s+/).filter(Boolean).length;
+  const isBareGreetingOrComplaint =
+    /^(?:halo|hai|hi|tes|test|ping|oke|ok|sip|siap|mantap|makasih|terima\s*kasih|lanjut|lanjutkan)\W*$/i.test(uNoQa) ||
+    /\b(?:kenapa\s+.*\bbodoh\b|masih\s+bodoh|tidak\s+bisa\s+merecall)\b/i.test(uNoQa);
+  if (isBareGreetingOrComplaint) return { saved: false, opSummary: [], facts: [] };
 
-  const startsWithInterrogative =
-    /^(apa|apakah|adakah|bagaimana|gimana|kenapa|mengapa|berapa|jam\s+berapa|kapan|siapa|dimana|di\s+mana|tolong\s+jelaskan|jelaskan|berikan|rangkum|tes|coba|bandingkan|hitung|sebutkan|tampilkan|buatkan\s+(?:kode|tabel|grafik|script|contoh))\b/i.test(u);
-
-  const isPureQuestion =
-    ((startsWithInterrogative && !hasNaturalPersonalBriefing) ||
-      (/\?\s*$/.test(u) && !hasNaturalPersonalBriefing)) &&
-    !explicitCommit &&
-    !isDeleteCmd;
-  if (isPureQuestion) return { saved: false, opSummary: [], facts: [] };
-
-  const has6DomainDeclarativeSignal =
+  const hasPersonalOrCorrectionSignal =
     explicitCommit ||
     isDeleteCmd ||
-    hasNaturalPersonalBriefing ||
-    /\b(jadwal|jam\s*kerja|kerjaku|kerja\s+saya|pacar(?:ku)?|pasangan(?:ku)?|naik\s+motor|berkendara|aktivitas\s+harian|rutin(?:itas)?|tiap|setiap|senin|selasa|rabu|kamis|jumat|sabtu|minggu|biasa(?:nya)?|alergi|pantangan|suplemen|target(?:ku)?|prefer(?:ensi)?|hobi(?:ku)?|suka|tidak\s+suka|libur|tidur\s+jam|bangun\s+jam|domisili|tinggal\s+di|kantor(?:ku)?|proyek\s+utama|stack\s+favorit|anggaran|budget|plafon|langganan)\b/i.test(u);
+    hasKuPossessive(uNoQa) ||
+    /\b(aku|saya|gue|gua|gw|kami|kita|diriku|milikku|namanya|ralat|bukan\s+\w+\s+tapi|maksudku|sebenarnya|kalau\s+(?:di\s+rumah|tidur|kerja|malam|pagi|sore|hujan|keluar|baterai)|jam\s+tangan|melepas\s+jam|lepas\s+jam|garmin|jadwal|rutin|biasa(?:nya)?|setiap|tiap|alergi|pantangan|suplemen|target|preferensi|hobi|pacar|pasangan|keluarga|motor|mobil|kantor|domisili|tinggal|proyek|kode\s+proyek|server|repo|akun|anggaran|budget|gaji|cicilan)\b/i.test(uNoQa);
 
-  if (!has6DomainDeclarativeSignal) return { saved: false, opSummary: [], facts: [] };
+  const startsWithPureQueryVerb =
+    /^(?:apa|apakah|adakah|bagaimana|gimana|kenapa|mengapa|berapa|jam\s+berapa|kapan|siapa|dimana|di\s+mana|tolong\s+jelaskan|jelaskan|berikan|rangkum|bandingkan|hitung|sebutkan|tampilkan|coba\s+(?:sebutkan|jelaskan|hitung)|buatkan\s+(?:kode|tabel|grafik|script|contoh|ringkasan))\b/i.test(uNoQa);
+
+  const hasDeclarativeClauseAlongsideQuestion =
+    /[,.;]/.test(uNoQa.replace(/\?+$/, "")) &&
+    /\b(aku|saya|gue|biasa(?:nya)?|tiap|setiap|rutin|pakai|lepas|melepas|berangkat|pulang|punya|namanya|tinggal|kerja|ralat|maksudku|sebenarnya)\b/i.test(uNoQa);
+
+  const isPureRecallOrGeneralQuestion =
+    !explicitCommit &&
+    !isDeleteCmd &&
+    !hasDeclarativeClauseAlongsideQuestion &&
+    (startsWithPureQueryVerb || (/\?\s*$/.test(uNoQa) && !hasPersonalOrCorrectionSignal));
+
+  if (isPureRecallOrGeneralQuestion) return { saved: false, opSummary: [], facts: [] };
+  if (!hasPersonalOrCorrectionSignal && wordCount < 5) return { saved: false, opSummary: [], facts: [] };
 
   const isTransientOneOff =
     /\b(hari\s+ini\s+(?:aja|saja)|khusus\s+hari\s+ini|cuma\s+hari\s+ini|kebetulan\s+tadi|sementara\s+hari\s+ini)\b/i.test(u) &&
@@ -2117,7 +2162,7 @@ export async function runEpistemicMemoryLifecycle150(
     sbSelect142<{ id: string; title: string; distilled_summary: string; structured_data: any }>(
       env,
       "vault_items",
-      "select=id,title,distilled_summary,structured_data&is_active=eq.true&category=eq.PERSONAL_NOTE&order=created_at.desc&limit=35"
+      "select=id,category,title,distilled_summary,structured_data&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=45"
     ).catch(() => []),
   ]);
 
@@ -2173,9 +2218,10 @@ export async function runEpistemicMemoryLifecycle150(
       "Kamu adalah Mesin Kurasi, Klasifikasi & Validasi Memori Vektor Otonom v1.6.0.",
       "1. Ekstrak semua fakta kehidupan nyata yang diceritakan langsung oleh PENGGUNA (meski disampaikan santai sambil bertanya tanpa kata simpan/catat): jadwal kerja, rutinitas harian, jadwal berkendara motor/komuter, pasangan/pacar/keluarga, hobi, kebiasaan tidur/ngopi/olahraga, alergi, target belajar/proyek, anggaran, atau perintah hapus. Abaikan murni bagian kalimat tanya, ambil fakta deklaratifnya saja.",
       "2. KLASIFIKASI 6 DOMAIN WAJIB: GLOBAL (jadwal kerja/rutin/keluarga/umum), BIOLAB (kesehatan/tidur/olahraga/alergi), SYSTEM_ARCH (kode/proyek/server), FINANCE (anggaran/gaji/biaya), CONTENT (kreatif/video), VISUAL_CALIBRATION (tema/UI).",
-      "3. PARTIAL_UPDATE CERDAS: Jika fakta topik yang sama sudah ada di EXISTING_HABITS dan pengguna hanya memperbarui sebagian (misal hanya mengubah jam kerja hari Sabtu), gunakan op \"PARTIAL_UPDATE\" dengan \"target_id\" fakta lama dan tulis \"fact_text\" yang MENGGABUNGKAN UTUH bagian yang tetap + bagian baru!",
-      "4. CORROBORATE: Jika pengguna menyampaikan fakta yang isinya sama/menguatkan fakta lama tanpa perubahan, gunakan op \"CORROBORATE\" dengan \"target_id\" fakta lama agar skor validitasnya naik tanpa membuat duplikat.",
-      "5. DELETE_TOPIC: Jika pengguna meminta menghapus topik tertentu, gunakan op \"DELETE_TOPIC\" dengan \"target_id\" dan \"topic_keywords\".",
+      "3. PARTIAL_UPDATE & KOREKSI/RALAT CERDAS: Jika pengguna meralat/mengoreksi fakta sebelumnya (misal 'ralat, bukan X tapi Y' atau mengubah sebagian jadwal/aturan), gunakan op \"PARTIAL_UPDATE\" dengan \"target_id\" fakta lama yang relevan dan tulis \"fact_text\" bersih yang sudah diperbaiki (tanpa menyimpan bagian yang salah)!",
+      "4. CORROBORATE: Jika pengguna menyampaikan fakta yang isinya persis sama tanpa detail baru, gunakan op \"CORROBORATE\" dengan \"target_id\" fakta lama.",
+      "5. DELETE_TOPIC: Jika pengguna meminta menghapus/melupakan catatan atau topik tertentu, gunakan op \"DELETE_TOPIC\" dengan \"target_id\" (bila ada di EXISTING_HABITS) dan 1-3 kata kunci spesifik di \"topic_keywords\" (misal [\"kalimantan\"] atau [\"headset\"]).",
+      "6. TANGKAP SEMUA FAKTA BARU: Jangan kembalikan NOOP apabila pengguna sedang memberi tahu fakta/kebiasaan/aturan/preferensi/konteks proyek/nama/rutinitas (termasuk kebiasaan melepas jam tangan pintar, kondisi baterai, peralatan, aktivitas harian, dsb.)!",
       "6. Dilarang menyertakan merek/tipe smartphone atau kalimat pengandaian.",
       "Balas HANYA JSON murni: {\"operations\":[{\"op\":\"ADD\",\"topic_key\":\"jadwal_kerja_rutin\",\"domain_scope\":\"GLOBAL\",\"title\":\"Jadwal Kerja Rutin\",\"fact_text\":\"...\",\"target_id\":null,\"topic_keywords\":[],\"confidence\":0.96}]} atau {\"operations\":[{\"op\":\"NOOP\"}]}",
     ].join("\n");
@@ -2238,9 +2284,29 @@ export async function runEpistemicMemoryLifecycle150(
       }
       for (const v of existingVaultNotes) {
         const lowV = `${v.title} ${v.distilled_summary}`.toLowerCase();
-        if (kws.length > 0 && kws.every((kw: string) => lowV.includes(kw))) {
+        if (kws.length > 0 && kws.some((kw: string) => kw.length >= 4 && lowV.includes(kw))) {
           await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
         }
+      }
+      if (kws.length > 0) {
+        try {
+          const [optRaw, wbRaw] = await Promise.all([
+            env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15"),
+            env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15"),
+          ]);
+          if (optRaw) {
+            const optArr = (JSON.parse(optRaw) as Array<any>).filter(
+              (o) => !kws.some((kw: string) => String(o?.fact || "").toLowerCase().includes(kw))
+            );
+            await env.NEXUS_KV.put("OPTIMISTIC_RECENT_FACTS_V15", JSON.stringify(optArr));
+          }
+          if (wbRaw) {
+            const wbArr = (JSON.parse(wbRaw) as Array<any>).filter(
+              (t) => !kws.some((kw: string) => String(t?.text || "").toLowerCase().includes(kw))
+            );
+            await env.NEXUS_KV.put("SYNAPSE_WORKING_BUFFER_V15", JSON.stringify(wbArr));
+          }
+        } catch {}
       }
       opSummary.push("DELETE_TOPIC");
       continue;
@@ -2290,7 +2356,7 @@ export async function runEpistemicMemoryLifecycle150(
     const highestOldConf = matchingOldHabits.reduce((mx, h) => Math.max(mx, Number(h.confidence) || 0.9), 0);
     const maxOldVersion = matchingOldHabits.reduce((mx, h) => Math.max(mx, parseHabitMeta150(h.rule_statement).version), 0);
 
-    if (matchingOldHabits.length > 0 && sourceType === "voice" && !explicitCommit && (anyOldPinned || highestOldConf >= 0.96)) {
+    if (matchingOldHabits.length > 0 && sourceType === "voice" && !explicitCommit && anyOldPinned && op !== "PARTIAL_UPDATE") {
       continue;
     }
     if (anyOldPinned && !explicitCommit && op !== "PARTIAL_UPDATE") {
@@ -2433,6 +2499,13 @@ export async function purgeQaProbes160(
   } catch {}
 
   await env.NEXUS_KV.delete("OPTIMISTIC_RECENT_FACTS_V15").catch(() => {});
+  try {
+    const wbRaw = await env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15");
+    if (wbRaw) {
+      const cleanedWb = (JSON.parse(wbRaw) as Array<any>).filter((t) => !matchesTag(t?.text));
+      await env.NEXUS_KV.put("SYNAPSE_WORKING_BUFFER_V15", JSON.stringify(cleanedWb));
+    }
+  } catch {}
   return {
     purged_habits: purgedHabits,
     purged_vectors: purgedVectors,
@@ -2760,7 +2833,7 @@ export async function captureEpisodicConversation170(
   const a = String(assistantAnswer || "").trim();
   if (u.length < 18 || a.length < 40) return { captured: false };
   if (/PARAMETER\s*\|\s*NILAI_DAN_SATUAN/i.test(u)) return { captured: false };
-  if (/^\s*(?:lupakan|hapus\s+memori|halo|hai|tes|ping|oke|terima\s*kasih|makasih)\b/i.test(u)) return { captured: false };
+  if (/^\s*(?:lupakan|hapus|jangan\s+simpan|batalkan\s+catatan|halo|hai|tes|ping|oke|terima\s*kasih|makasih)\b/i.test(u) || /\b(?:lupakan\s+catatan|hapus\s+memori|hapus\s+catatan|masih\s+bodoh|tidak\s+bisa\s+merecall)\b/i.test(u)) return { captured: false };
 
   const hasQaTag = isQaProbeText160(rawPrompt);
   const qaPrefixMatch = rawPrompt.match(/\[QA_[^\]]+\]/i);
@@ -2845,7 +2918,7 @@ export async function captureEpisodicConversation170(
           model: usedModel,
           readiness_at_turn: coach?.readinessToday ?? null,
           trend_at_turn: coach?.trendCode ?? null,
-          version: "1.7.0",
+          version: "1.7.1",
         },
         deliverable_manifest: [],
         r2_source_key: null,
@@ -3004,7 +3077,7 @@ export async function composeHolisticProactiveCoach170(
 
   const payload = {
     id: `coach_${slot}_${coach?.metricDate || "today"}`,
-    version: "1.7.0",
+    version: "1.7.1",
     created_at: new Date().toISOString(),
     slot,
     trend_code: trendCode,
@@ -3033,7 +3106,7 @@ export async function recordWorkingTurnKv150(
   assistantText: string,
   usedModel: string
 ): Promise<void> {
-  if (isQaProbeText160(userText)) return;
+  // Record turns including E2E QA probes (auto-cleaned by purgeQaProbes160)
   try {
     const primaryModel = usedModel.split("+")[0]?.trim() || usedModel;
     const prevRaw = await env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15");
@@ -3144,7 +3217,7 @@ export async function runChatTurn150(
     prompt: params.prompt,
   }).catch(() => null);
 
-  const prelimPrivate = (Boolean(params.r2Key) || isPrivateQuery150(params.prompt, params.history)) && !isIncognito;
+  const prelimPrivate = !isIncognito;
   const needBio = prelimPrivate && (isHealthSurface || BIO_TOPIC_RE.test(params.prompt));
 
   const [ctx, r2Attachment] = await Promise.all([
@@ -3159,7 +3232,8 @@ export async function runChatTurn150(
     params.history,
     ctx.lastStickyModel,
     ctx.lastStickyAgeMs,
-    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf"))
+    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf")),
+    prelimPrivate
   );
   const effectivePrivate = route.isPrivate && !isIncognito;
 
@@ -3284,7 +3358,7 @@ export async function runChatTurn150(
 
   return {
     ok: true,
-    version: "1.7.0",
+    version: "1.7.1",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
@@ -3325,13 +3399,13 @@ function popCompletedSentences160(buffer: string, emittedCount: number): { sente
     // First clause fast-TTS rule: emit first clause >= 45 chars at sentence end OR colon/semicolon/newline for <650ms voice TTFB
     const re =
       emittedCount + sentences.length === 0
-        ? /^([\s\S]{24,}?(?:[.!?](?=\s|$)|[:;\n](?=\s)))([\s\S]*)$/
-        : /^([\s\S]{18,}?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)$/;
+        ? /^([\s\S]{16,}?(?:[.!?](?=\s|$)|[:;\n](?=\s)))([\s\S]*)$/
+        : /^([\s\S]{12,}?(?:[.!?](?=\s|$)|\n))([\s\S]*)$/;
     const m = rem.match(re);
     if (!m) break;
     const candidate = sanitizeSpeechSentence160(m[1]!);
     rem = m[2]!;
-    if (candidate.length >= 6) {
+    if (candidate.length >= 2) {
       sentences.push(candidate);
     }
   }
@@ -3367,7 +3441,7 @@ async function streamFromSingleCandidate160(
         model: sanitizeOutboundModelId170("claude", cand.model_id),
         max_tokens: maxTokens,
         stream: true,
-        output_config: { effort: "low" },
+        ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
         system: systemBlocks,
         messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
       }),
@@ -3582,13 +3656,13 @@ export async function streamChatTurn160(
   const isIncognito = s === "incognito_zero_pii";
   const hasClientHistory = Array.isArray(params.history) && params.history.length > 0;
 
+  const prelimPrivate = !isIncognito;
   const [ctx, r2Attachment] = await Promise.all([
     loadContext150(
       env,
       params.prompt,
-      (Boolean(params.r2Key) || isPrivateQuery150(params.prompt, params.history)) && !isIncognito,
-      ((Boolean(params.r2Key) || isPrivateQuery150(params.prompt, params.history)) && !isIncognito) &&
-        (isHealthSurface || BIO_TOPIC_RE.test(params.prompt)),
+      prelimPrivate,
+      prelimPrivate && (isHealthSurface || BIO_TOPIC_RE.test(params.prompt)),
       hasClientHistory
     ),
     resolveR2Attachment160(env.VAULT_R2, {
@@ -3605,7 +3679,8 @@ export async function streamChatTurn160(
     params.history,
     ctx.lastStickyModel,
     ctx.lastStickyAgeMs,
-    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf"))
+    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf")),
+    prelimPrivate
   );
   const effectivePrivate = route.isPrivate && !isIncognito;
 
@@ -3720,7 +3795,7 @@ export async function streamChatTurn160(
 
   return {
     ok: true,
-    version: "1.7.0",
+    version: "1.7.1",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,

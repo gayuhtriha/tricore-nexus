@@ -14,7 +14,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const { body, prompt } = await readBodyAndPromptUniversal142(request, data);
 
   if (!prompt) {
-    return Response.json({ ok: false, error: "EMPTY_PROMPT", version: "1.7.0" }, { status: 400 });
+    return Response.json({ ok: false, error: "EMPTY_PROMPT", version: "1.7.1" }, { status: 400 });
   }
 
   const wantsSse =
@@ -43,7 +43,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     try {
       await emitEvent("ACK", {
         trace_id: traceId,
-        version: "1.7.0",
+        version: "1.7.1",
         surface: surf,
         preferred_model: body.preferred_model || body.model_id || "auto",
         server_ts: Date.now(),
@@ -64,7 +64,15 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
         preferredModel: body.preferred_model || body.model_id || body.modelId || "auto",
         surface: surf,
         source: srcMod,
-        extraContext: body.extra_context || null,
+        extraContext:
+          [
+            body.extra_context || "",
+            Array.isArray(body.stt_alternatives) && body.stt_alternatives.length > 0
+              ? `[ALTERNATIF TRANSKRIP AKUSTIK STT PENGGUNA]: ${body.stt_alternatives.slice(0, 5).join(" | ")}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join("\n") || null,
         r2Key,
         history: Array.isArray(body.history) ? body.history : [],
         signal: request.signal,
@@ -95,7 +103,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
       const raced = await Promise.race([
         memPromise,
-        new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 400)),
+        new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 5800)),
       ]);
       const memDone = "timeout" in raced ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] } : raced;
 
@@ -127,7 +135,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
           critic_model: out.routed_tier.toLowerCase(),
           event_status: "OK",
           latency_ms: out.latency_ms,
-          summary: `[chat-stream v1.7.0] ${out.answer.slice(0, 95)}`,
+          summary: `[chat-stream v1.7.1] ${out.answer.slice(0, 95)}`,
           resolved: true,
         }),
       ]);

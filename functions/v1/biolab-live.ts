@@ -13,8 +13,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
     return Response.json({
       ok: true,
       endpoint: "/v1/biolab-live",
-      protocol: "wss-nexus-synapse-v1.7.0",
-      version: "1.7.0",
+      protocol: "wss-nexus-synapse-v1.7.1",
+      version: "1.7.1",
     });
   }
 
@@ -50,8 +50,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
   send({
     type: "SESSION_READY",
     session_id: "ws_" + Date.now(),
-    protocol: "wss-nexus-synapse-v1.7.0",
-    version: "1.7.0",
+    protocol: "wss-nexus-synapse-v1.7.1",
+    version: "1.7.1",
     direct_mode: true,
     readiness_index: liveReadiness,
     biolab_metric_date: liveMetricDate,
@@ -163,7 +163,15 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             preferredModel: msg.preferred_model || msg.model_id || sessionModel,
             surface: surf,
             source: srcMod,
-            extraContext: msg.extra_context || null,
+            extraContext:
+              [
+                msg.extra_context || "",
+                Array.isArray(msg.stt_alternatives) && msg.stt_alternatives.length > 0
+                  ? `[ALTERNATIF TRANSKRIP AKUSTIK STT PENGGUNA]: ${msg.stt_alternatives.slice(0, 5).join(" | ")} (Pilih kata yang paling masuk akal secara semantik bila transkrip utama salah dengar seperti headset vs heart rate)`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join("\n") || null,
             r2Key,
             history: Array.isArray(msg.history) && msg.history.length > 0 ? msg.history : history,
             signal: turnAbort.signal,
@@ -193,11 +201,28 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
           if (turnAbort.signal.aborted) return;
 
-          const raced = await Promise.race([
-            memPromise,
-            new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 380)),
+          const wbTask = !out.zero_pii_firewall ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve();
+          const epTask =
+            surf !== "incognito_zero_pii"
+              ? captureEpisodicConversation170(env, q, out.answer, out.lead_model, surf)
+              : Promise.resolve({ captured: false });
+
+          const commitRace = await Promise.race([
+            Promise.all([memPromise, wbTask, epTask]),
+            new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 5800)),
           ]);
-          const memDone = "timeout" in raced ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] } : raced;
+          const memDone =
+            "timeout" in commitRace
+              ? { saved: false, opSummary: ["COMMITTING_ASYNC"], facts: [] }
+              : commitRace[0];
+          const epDone = "timeout" in commitRace ? { captured: false } : commitRace[2];
+          const anySaved = Boolean(memDone.saved || (epDone as any)?.captured);
+          const mergedOps = [
+            ...(memDone.opSummary || []),
+            ...((epDone as any)?.captured && (!memDone.opSummary || memDone.opSummary.length === 0)
+              ? [`EPISODIC:${(epDone as any).topic_slug || "diskusi"}:v1`]
+              : []),
+          ];
 
           history.push({ role: "user", content: q }, { role: "assistant", content: out.answer });
           if (history.length > 14) history.splice(0, history.length - 14);
@@ -206,15 +231,15 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             type: "TURN_DONE",
             turn_id: turnId,
             trace_id: traceId,
-            version: "1.7.0",
+            version: "1.7.1",
             answer: out.answer,
             tts_summary: out.tts_summary,
             visual_blocks: out.visual_blocks,
             lead_model: out.lead_model,
             routed_tier: out.routed_tier,
             zero_pii_firewall: out.zero_pii_firewall,
-            memory_saved: memDone.saved,
-            memory_ops: memDone.opSummary,
+            memory_saved: anySaved,
+            memory_ops: mergedOps,
             verified: true,
             badge: out.lead_model,
             prompt_tokens: out.prompt_tokens,
@@ -228,14 +253,6 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             activeAbort = null;
             activeTurnId = null;
           }
-
-          const afterCloseTasks = Promise.allSettled([
-            memPromise,
-            !out.zero_pii_firewall ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve(),
-            surf !== "incognito_zero_pii" ? captureEpisodicConversation170(env, q, out.answer, out.lead_model, surf) : Promise.resolve(),
-          ]);
-          if (typeof context.waitUntil === "function") context.waitUntil(afterCloseTasks);
-          else await afterCloseTasks;
         } catch (e: any) {
           if (turnAbort.signal.aborted || String(e?.message || "").includes("BARGE_IN")) {
             return;
