@@ -821,8 +821,9 @@ export function detectAndroidActionIntents180(rawPrompt: string, nowEpochMs = Da
     const startEpoch = targetWib.getTime() - wibOffsetMs;
     const endEpoch = Math.max(startEpoch + 1800_000, endWib.getTime() - wibOffsetMs);
 
-    const cleanedEventTitle = text
-      .replace(/^(?:tolong|mohon|coba)?\s*(?:jadwalkan|buat\s+jadwal|tambah(?:kan)?\s+(?:jadwal|ke\s+kalender)|simpan\s+ke\s+kalender|blok\s+waktu)\s*/i, "")
+    const calClause =
+      text.match(/\b(?:jadwalkan|buat\s+jadwal|tambah(?:kan)?\s+(?:jadwal|ke\s+kalender)|simpan\s+ke\s+kalender|blok\s+waktu)\s+([\s\S]+)$/i)?.[1] || text;
+    const cleanedEventTitle = calClause
       .replace(/\b(?:di\s+kalender|ke\s+kalender|hari\s+ini|besok|lusa)\b/gi, " ")
       .replace(/(?:jam|pukul)\s*\d{1,2}(?:[:.]\d{2})?(?:\s*(?:sampai|hingga|s\/d|-)\s*\d{1,2}(?:[:.]\d{2})?)?(?:\s*(?:pagi|siang|sore|malam|wib))?/gi, " ")
       .replace(/\s{2,}/g, " ")

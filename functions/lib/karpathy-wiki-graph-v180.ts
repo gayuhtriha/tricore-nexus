@@ -784,9 +784,15 @@ export async function compileOrSaveWikiPage180(
     const extractedLinks = extractExplicitWikilinks(rawMd);
     const plainLines = rawMd
       .split(/\r?\n/)
-      .map((l) => l.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").trim())
-      .filter((l) => l.length >= 18 && !l.startsWith("---"));
-    const summary = (plainLines[0] || cleanTopic).slice(0, 240);
+      .map((l) => l.trim())
+      .filter((l) => !l.startsWith("#") && !l.startsWith("---") && l.length >= 14)
+      .map((l) => l.replace(/^[-*]\s*/, "").trim());
+    const baseBodySum = plainLines.slice(0, 3).join(" ").slice(0, 260) || cleanTopic;
+    const linksTail =
+      extractedLinks.length > 0 && !extractedLinks.every((lnk) => baseBodySum.toLowerCase().includes(lnk.toLowerCase()))
+        ? ` (Terhubung dengan: ${extractedLinks.map((x) => `[[${x}]]`).join(", ")})`
+        : "";
+    const summary = `${baseBodySum}${linksTail}`.slice(0, 340);
     const storedTitle = `${qaPrefix}${cleanTopic}`;
     const storedSum = `${qaPrefix}${summary}`;
     const slug = slugifyWiki(cleanTopic);
@@ -862,7 +868,7 @@ export async function compileOrSaveWikiPage180(
   const fastCands = candidates.filter((c) => c.model_id === "gpt-6-luna" || c.model_id === "claude-haiku-5-5");
 
   for (const cand of fastCands) {
-    const res = await callOneModel142(cand, sysPrompt, userPrompt, 950).catch(() => null);
+    const res = await callOneModel142(cand, sysPrompt, "", userPrompt, 950).catch(() => null);
     if (res?.text) {
       const m = res.text.match(/\{[\s\S]*\}/);
       if (m) {
