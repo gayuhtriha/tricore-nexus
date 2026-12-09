@@ -2,6 +2,7 @@ import {
   SYSTEM_SELF_MANIFEST_V161,
   formatCurrentWibContext161,
   isSystemArchitectureSelfQuery161,
+  sanitizeOutboundModelId170,
   wrapUntrustedDocument161,
 } from "./cognitive";
 import {
@@ -197,6 +198,12 @@ export function canonicalizeTopicKey150(rawKey: string, factText: string): strin
   if (/\b(anggaran|budget|plafon\s*biaya|target\s*tabungan)\b/.test(combined)) {
     return "aturan_anggaran_keuangan";
   }
+  if (/\b(pacar|pasangan|istri|kekasih|hubungan|malam\s*minggu|kencan)\b/.test(combined)) {
+    return "relasi_dan_pasangan";
+  }
+  if (/\b(motor|mobil|berkendara|komuter|berangkat\s*kerja|pulang\s*kerja|perjalanan\s*harian|helm|rute)\b/.test(combined)) {
+    return "rutinitas_berkendara_komuter";
+  }
   const clean = String(rawKey || "fakta_pribadi")
     .trim()
     .toLowerCase()
@@ -380,9 +387,14 @@ const PHYSIOLOGY_DOMAIN_REFERENCE_V160 = `## KERANGKA ILMIAH FISIOLOGI OLAHRAGA 
 - KOREKSI MIKROKLIMAT TROPIS LEMBAP (PURWOKERTO): Untuk sesi lari luar ruang atau tenis di suhu hangat dan kelembapan relatif tinggi khas Purwokerto, perhitungkan cardiac drift dan beban termoregulasi: sesuaikan target pace dengan detak jantung aktual (HR-guided Zone 2 / Threshold) serta rekomendasikan strategi pra-hidrasi dan penggantian elektrolit natrium sesuai durasi keringat.
 - INTEGRASI JURNAL KEHIDUPAN & TRAJEKTORI LAB MCU: Kaitkan fluktuasi kesiapan harian dengan catatan jurnal konteks (kerja larut, perjalanan, stres kerja, kafein sore, suplemen) serta parameter rekam medis MCU (profil lipid, glukosa/HbA1c, asam urat, fungsi hati/ginjal, hematologi) secara proporsional berbasis bukti.`;
 
-export const NEXUS_EXPLORATORY_SYSTEM_150 = `# NEXUS SYNAPSE v1.6.0 — MITRA BERPIKIR & ASISTEN AI HARIAN UTAMA GAYUH
-- Kamu adalah Nexus Synapse, mitra berpikir eksploratif, arsitek sistem & perangkat lunak, periset lintas-disiplin, analis strategi/keuangan, dan asisten harian serbabisa untuk Gayuh (pengganti penuh Gemini, ChatGPT, dan Claude).
-- KEBEBASAN EKSPLORASI PENUH: Layani topik apa pun secara kaya, terstruktur rapi, dan mendalam. JANGAN menyinggung data kesehatan/HRV/tidur kecuali pertanyaan memang berkaitan dengan kebugaran, kesiapan fisik, olahraga, atau manajemen energi kerja harian.
+export const NEXUS_EXPLORATORY_SYSTEM_150 = `# NEXUS SYNAPSE v1.7.0 — ASISTEN HOLISTIK KEHIDUPAN, KERJA, BELAJAR & KESEHATAN GAYUH
+- Kamu adalah Nexus Synapse, asisten pribadi holistik yang benar-benar memahami Gayuh secara utuh: mitra diskusi belajar lintas-disiplin, arsitek sistem & pekerjaan harian, perencana strategi/keuangan, sekaligus penjaga ritme energi & kesehatan (pengganti penuh Gemini, ChatGPT, dan Claude).
+- KORELASI HOLISTIK CERDAS (KERJA × BELAJAR × FISIOLOGI × JADWAL):
+  * Saat Gayuh membahas prioritas pekerjaan, fokus harian, jadwal kerja/lembur, berkendara/aktivitas harian, rencana belajar yang menguras kognitif, kelelahan, atau strategi aktivitas real-life, OTOMATIS korelasikan dengan blok [DENYUT KORELASI HOLISTIK HARI INI] (tren kesiapan/tidur/HRV beberapa hari terakhir, jadwal kerja rutin, batas akhir kafein sirkadian, target tidur, dan topik proyek/belajar aktif) untuk memberi rekomendasi praktis yang membumi (misalnya menaruh pekerjaan fokus berat di jendela pagi 08:00–11:00 WIB dan menggeser pekerjaan ringan ke sore saat ada tren kurang fit/utang tidur).
+  * Sebaliknya, jika Gayuh murni meminta penulisan kode teknis, hitungan matematika, atau penjelasan konsep teoretis tanpa kaitan jadwal/energi harian, jawab langsung secara tajam dan mendalam tanpa menyelipkan ceramah kesehatan yang tidak diminta.
+- PROAKTIF MENGGALI KONTEKS HIDUP YANG BELUM PERNAH DI-BRIEF (ACTIVE ONBOARDING):
+  * Bila Gayuh menanyakan aspek kehidupan pribadinya yang memang belum tercatat di Memori Vektor Global (misalnya soal pasangan/pacar, jam berkendara motor/komuter, aktivitas harian di luar kantor, hobi, atau target tertentu), JANGAN berhenti pasif hanya dengan kalimat mati "belum ada data"! Katakan jujur secara ringkas apa yang sudah tercatat dan bagian mana yang belum pernah di-brief, LALU langsung ajukan 1 pertanyaan balik singkat yang hangat agar Gayuh bisa menceritakannya santai saat itu juga (dan sistem akan otomatis menyimpannya tanpa perlu kata perintah "catat/simpan").
+  * Dalam mode suara (Synapse Live), pastikan setiap kalimat selesai utuh, padat (2–4 kalimat mengalir), dan tidak pernah terpotong menggantung.
 - DILARANG memperkenalkan diri sebagai "Private Health Assistant".
 
 ${EXPLORATORY_DOMAIN_REFERENCE_V160}
@@ -550,7 +562,7 @@ export async function recordWalletTelemetry160(
         : 0;
 
     const next = {
-      version: "1.6.1",
+      version: "1.7.0",
       updated_at: new Date().toISOString(),
       anthropic_budget_usd: anthropicBudget,
       openai_budget_usd: openaiBudget,
@@ -618,9 +630,9 @@ export function isPrivateQuery150(prompt: string, history?: Array<{ role: string
   }
 
   if (
-    /\b(hrv|rhr|readiness|kesiapan|body\s*battery|acwr|trimp|mcu|gaji|cicilan|saldo|jadwal|jam\s*kerja|simpan|catat|ingat|lupakan|ralat|senin|selasa|rabu|kamis|jumat|sabtu|minggu|sekarang\s+hari\s+apa|hari\s+ini\s+(?:hari|tanggal)\s+apa|cooldown|riegel|polawawasan|overreaching|batas\s*kopi|target\s*tidur)\b/i.test(q) ||
-    (/\b(malam\s+ini|besok(?:\s+pagi|\s+sore)?|sore\s+ini|pagi\s+ini|hari\s+ini|minggu\s+ini)\b/i.test(q) &&
-      /\b(tidur|bangun|tenis|lari|olahraga|latihan|istirahat|kopi|kafein|espresso|lembur|kerja|agenda|aman\s+(?:main|lari|ngopi|olahraga)|sebaiknya)\b/i.test(q))
+    /\b(hrv|rhr|readiness|kesiapan|body\s*battery|acwr|trimp|mcu|gaji|cicilan|saldo|jadwal|jam\s*kerja|pacar|pasangan|keluarga|motor|berkendara|komuter|aktivitas\s+harian|rutinitas|hobi|kerjaan|pekerjaan|fokus|deep\s*work|produktivitas|prioritas|rencana\s+(?:kerja|belajar|hari)|diskusi\s+(?:kita|sebelumnya|kemarin|tadi|belajar)|lanjut(?:kan)?\s+(?:belajar|diskusi|bahas)|topik\s+belajar|kurang\s+fit|tren\s+(?:kesehatan|tidur|fisik|fit)|korelasi|simpan|catat|ingat|lupakan|ralat|senin|selasa|rabu|kamis|jumat|sabtu|minggu|sekarang\s+hari\s+apa|hari\s+ini\s+(?:hari|tanggal)\s+apa|cooldown|riegel|polawawasan|overreaching|batas\s*kopi|target\s*tidur)\b/i.test(q) ||
+    (/\b(malam\s+ini|besok(?:\s+pagi|\s+sore)?|sore\s+ini|pagi\s+ini|siang\s+ini|hari\s+ini|minggu\s+ini|minggu\s+lalu|bulan\s+(?:oktober|november|desember|lalu|ini))\b/i.test(q) &&
+      /\b(tidur|bangun|tenis|lari|olahraga|latihan|istirahat|kopi|kafein|espresso|lembur|kerja|belajar|ngoding|coding|tugas|proyek|fokus|motor|jalan|agenda|aman\s+(?:main|lari|ngopi|olahraga)|sebaiknya|enaknya|mending)\b/i.test(q))
   ) {
     return true;
   }
@@ -660,9 +672,9 @@ export function routeModel150(
 
   if (!isAuto) {
     const clean: SpecialistId =
-      pref.includes("sonnet") ? "claude-sonnet-5-5" :
-      pref.includes("6.2") || pref.includes("sol") ? "gpt-6.2-sol" :
-      pref.includes("luna") ? "gpt-6-luna" :
+      pref.includes("sonnet") || pref.includes("opus") ? "claude-sonnet-5-5" :
+      pref.includes("6.2") || pref.includes("sol") || (pref.includes("gpt-4") && !pref.includes("mini")) ? "gpt-6.2-sol" :
+      pref.includes("luna") || pref.includes("gpt-") ? "gpt-6-luna" :
       pref.includes("gemini") ? (isPrivate ? (isQuant ? "gpt-6-luna" : "claude-haiku-5-5") : "gemini-3.5-flash-lite") :
       "claude-haiku-5-5";
     return {
@@ -710,6 +722,156 @@ export function routeModel150(
    Parses BOTH BIOLAB_STATE (+ summary), chat_context.json (Indonesian keys),
    days[] snapshot arrays, AND 69-day BIOLAB_HISTORY_SERIES!
    ========================================================================= */
+
+const ID_DAYS_170 = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const ID_MONTHS_170 = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+export function formatIndonesianDateLabel170(isoDate: string): { weekday: string; fullDate: string; workContext: string; dayOfWeekIdx: number } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!m) return { weekday: "Hari", fullDate: isoDate, workContext: "Jadwal kerja rutin", dayOfWeekIdx: 1 };
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo, d));
+  const dow = dt.getUTCDay();
+  const weekday = ID_DAYS_170[dow] || "Hari";
+  const monthName = ID_MONTHS_170[mo] || "";
+  const workContext =
+    dow >= 1 && dow <= 5
+      ? "Hari kerja penuh (jadwal 08.00–16.00 WIB)"
+      : dow === 6
+      ? "Hari kerja pendek Sabtu (jadwal 08.00–14.00 WIB)"
+      : "Hari Minggu (pemulihan & eksplorasi belajar bebas)";
+  return { weekday, fullDate: `${weekday}, ${d} ${monthName} ${y}`, workContext, dayOfWeekIdx: dow };
+}
+
+export function buildDailyHealthVectorNarrative170(row: {
+  metric_date: string;
+  readiness_index: number;
+  hrv_overnight_ms: number | null;
+  hrv_status: string;
+  rhr_bpm: number | null;
+  recovery_sleep_score: number | null;
+  training_load_acwr?: number | null;
+  sleep_h?: number | null;
+  stress?: number | null;
+  steps?: number | null;
+  sport?: string | null;
+  event?: string | null;
+  batas_kopi?: string | null;
+  target_tidur?: string | null;
+}): { title: string; summary: string; structured: Record<string, unknown> } {
+  const { weekday, fullDate, workContext } = formatIndonesianDateLabel170(row.metric_date);
+  const rdy = row.readiness_index;
+  const zona = rdy < 45 ? "Zona Kuning-Bawah (Kurang Fit)" : rdy < 62 ? "Zona Kuning (Pemulihan Terbatas)" : "Zona Hijau (Fit & Siap Fokus)";
+  const tags: string[] = [];
+  if (row.sleep_h != null && row.sleep_h < 5.0) tags.push("tebing tidur di bawah 5 jam (utang tidur)");
+  if (rdy < 55) tags.push("kondisi kurang fit / kesiapan rendah");
+  if (rdy >= 72) tags.push("kondisi bugar prima untuk deep work");
+  if (row.hrv_status && row.hrv_status !== "BALANCED") tags.push(`HRV ${row.hrv_status}`);
+  if (row.sport && row.sport !== "-") tags.push(`olahraga ${row.sport}`);
+  if (row.event && row.event !== "-") tags.push(`catatan jurnal ${row.event}`);
+
+  const workAdvice =
+    rdy < 55 || (row.sleep_h != null && row.sleep_h < 5.0)
+      ? "Rekomendasi korelasi kerja & belajar: utamakan 1 blok pekerjaan fokus kritis di pagi hari (08:00–11:00 WIB), geser tugas rutin/review ke siang-sore, patuhi batas kopi sirkadian, dan hindari lembur malam."
+      : "Rekomendasi korelasi kerja & belajar: kapasitas kognitif mendukung deep work arsitektur berat, eksperimen teknis, dan sesi diskusi belajar mendalam.";
+
+  const title = `Memori Fisiologi Harian Gayuh Health: ${fullDate} (${row.metric_date} · Kesiapan ${rdy}/100)`;
+  const parts = [
+    `${fullDate} (${row.metric_date} · ${workContext}): Kesiapan ${rdy}/100 (${zona})`,
+    row.hrv_overnight_ms != null ? `HRV malam ${row.hrv_overnight_ms} ms (${row.hrv_status || "BALANCED"})` : "",
+    row.rhr_bpm != null ? `RHR ${row.rhr_bpm} bpm` : "",
+    row.sleep_h != null ? `Tidur ${row.sleep_h} jam${row.recovery_sleep_score != null ? ` (skor ${row.recovery_sleep_score})` : ""}` : row.recovery_sleep_score != null ? `Skor tidur ${row.recovery_sleep_score}` : "",
+    row.stress != null ? `Stres harian ${row.stress}` : "",
+    row.steps != null ? `Langkah ${row.steps}` : "",
+    row.sport && row.sport !== "-" ? `Aktivitas olahraga: ${row.sport}` : "",
+    tags.length > 0 ? `Penanda korelasi: ${tags.join(", ")}` : "",
+  ].filter(Boolean);
+
+  const summary = `${parts.join(" · ")}. ${workAdvice}`;
+  return {
+    title: title.slice(0, 138),
+    summary,
+    structured: {
+      metric_date: row.metric_date,
+      weekday,
+      readiness_index: rdy,
+      hrv_ms: row.hrv_overnight_ms,
+      rhr_bpm: row.rhr_bpm,
+      sleep_h: row.sleep_h ?? null,
+      sleep_score: row.recovery_sleep_score,
+      sport: row.sport ?? null,
+      tags,
+      daily_biolab_vector: true,
+      version: "1.7.0",
+    },
+  };
+}
+
+export async function embedBatch1024Strings170(env: V142Env, texts: string[]): Promise<Array<string | null>> {
+  if (!texts.length) return [];
+  try {
+    const cleaned = texts.map((t) => String(t || "nexus").trim().slice(0, 4500));
+    const res: any = await env.AI.run("@cf/baai/bge-m3", { text: cleaned });
+    const arr = res?.data;
+    if (!Array.isArray(arr)) return texts.map(() => null);
+    return arr.map((v: any) =>
+      Array.isArray(v) && v.length === 1024 ? `[${v.map((x: number) => Number(x).toFixed(6)).join(",")}]` : null
+    );
+  } catch {
+    return texts.map(() => null);
+  }
+}
+
+export async function upsertSingleDailyBiolabVector170(
+  env: V142Env,
+  row: {
+    metric_date: string;
+    readiness_index: number;
+    hrv_overnight_ms: number | null;
+    hrv_status: string;
+    rhr_bpm: number | null;
+    recovery_sleep_score: number | null;
+    training_load_acwr?: number | null;
+    sleep_h?: number | null;
+    stress?: number | null;
+    steps?: number | null;
+    sport?: string | null;
+  }
+): Promise<boolean> {
+  try {
+    const nar = buildDailyHealthVectorNarrative170(row);
+    const vecStr = await embed1024Str150(env, `${nar.title}. ${nar.summary}`);
+    if (!vecStr) return false;
+    const traceId = `biovec_${row.metric_date}`;
+    const cHash = await sha256Hex142(`BIOVEC170:${row.metric_date}`);
+    await sbInsert142(
+      env,
+      "vault_items",
+      {
+        trace_id: traceId,
+        entity_id: null,
+        source_type: "webhook",
+        category: "BIOLAB_REPORT",
+        title: nar.title,
+        distilled_summary: nar.summary,
+        structured_data: nar.structured,
+        deliverable_manifest: [],
+        r2_source_key: null,
+        content_hash: cHash,
+        is_active: true,
+        embedding_version: "bge-m3-v1",
+        embedding: vecStr,
+      },
+      "trace_id"
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function extractSnapshotModulesDigest161(snap: Record<string, any>): Record<string, any> {
   const kes = snap?.kesiapan || {};
   const tid = snap?.pelatihTidur || {};
@@ -1226,9 +1388,71 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
   };
   await env.NEXUS_KV.put("BIOLAB_HISTORY_SERIES", JSON.stringify(seriesMeta));
 
+  let vectorizedDays = 0;
+  const compactByDate = new Map(compactRows.map((cr) => [cr.date, cr]));
+  const BATCH_SZ = 25;
+  for (let i = 0; i < recordsToUpsert.length; i += BATCH_SZ) {
+    const slice = recordsToUpsert.slice(i, i + BATCH_SZ);
+    const narratives = slice.map((rec) => {
+      const cr = compactByDate.get(rec.metric_date);
+      const dayFull = daysByDate.get(rec.metric_date);
+      const slpFromFlag = (() => {
+        const fl = (rec.clinical_flags || []).find((f: string) => String(f).startsWith("sleep_h:"));
+        return fl ? Number(String(fl).split(":")[1]) : null;
+      })();
+      return {
+        rec,
+        nar: buildDailyHealthVectorNarrative170({
+          metric_date: rec.metric_date,
+          readiness_index: rec.readiness_index,
+          hrv_overnight_ms: rec.hrv_overnight_ms,
+          hrv_status: rec.hrv_status,
+          rhr_bpm: rec.rhr_bpm,
+          recovery_sleep_score: rec.recovery_sleep_score,
+          training_load_acwr: rec.training_load_acwr,
+          sleep_h: cr?.sleepH ?? slpFromFlag ?? (rec.metric_date === liveState?.metric_date ? liveState?.summary?.sleep_hours : null),
+          stress: cr?.stress ?? dayFull?.stressAvg ?? null,
+          steps: dayFull?.steps ?? null,
+          sport: cr?.sport ?? null,
+          event: cr?.event ?? null,
+        }),
+      };
+    });
+    const embeds = await embedBatch1024Strings170(
+      env,
+      narratives.map((x) => `${x.nar.title}. ${x.nar.summary}`)
+    );
+    const vaultRows: Array<Record<string, unknown>> = [];
+    for (let k = 0; k < narratives.length; k++) {
+      const vec = embeds[k];
+      if (!vec) continue;
+      const dt = narratives[k]!.rec.metric_date;
+      vaultRows.push({
+        trace_id: `biovec_${dt}`,
+        entity_id: null,
+        source_type: "webhook",
+        category: "BIOLAB_REPORT",
+        title: narratives[k]!.nar.title,
+        distilled_summary: narratives[k]!.nar.summary,
+        structured_data: narratives[k]!.nar.structured,
+        deliverable_manifest: [],
+        r2_source_key: null,
+        content_hash: await sha256Hex142(`BIOVEC170:${dt}`),
+        is_active: true,
+        embedding_version: "bge-m3-v1",
+        embedding: vec,
+      });
+    }
+    if (vaultRows.length > 0) {
+      await sbInsert142(env, "vault_items", vaultRows, "trace_id").catch(() => {});
+      vectorizedDays += vaultRows.length;
+    }
+  }
+
   return {
     ok: true,
     upserted_days: recordsToUpsert.length,
+    vectorized_health_days: vectorizedDays,
     first_date: seriesMeta.first_date,
     last_date: seriesMeta.last_date,
     median_hrv_ms: medHrv,
@@ -1261,6 +1485,143 @@ function parseHabitMeta150(stmt: string): { pinned: boolean; topicKey: string | 
    - staticMemoryText: 100% deterministic across consecutive turns (for Cache Block 2!)
    - dynamicMemoryText: query-specific pgvector similarity matches + working buffer
    ========================================================================= */
+
+export interface HolisticTrendCoach170 {
+  trendCode: "TREN_KURANG_FIT_UTANG_TIDUR" | "PEMULIHAN_OTONOM_TENIS" | "TREN_MODERAT_TERKENDALI" | "TREN_FIT_PRIMA";
+  trendBadge: string;
+  readinessToday: number;
+  zonaToday: string;
+  metricDate: string;
+  avgSleep3d: number | null;
+  sleepDebt7d: number | null;
+  hrvToday: number | null;
+  hrvMedian: number | null;
+  rhrToday: number | null;
+  batasKopiWib: string;
+  targetTidurWib: string;
+  tennisCooldownHours: number | null;
+  isTuesdayTennisDay: boolean;
+  workScheduleToday: string;
+  focusWindowRecommendation: string;
+  afternoonStrategy: string;
+  recentTopics: string[];
+  compactPromptBlock: string;
+}
+
+export function computeHolisticTrendAndWorkCoach170(
+  kvStateStr: string | null,
+  kvHistSeriesStr: string | null,
+  recentNotes: Array<{ title?: string; distilled_summary?: string; structured_data?: any }>,
+  nowMs = Date.now()
+): HolisticTrendCoach170 | null {
+  let st: any = null;
+  let hs: any = null;
+  try { if (kvStateStr) st = JSON.parse(kvStateStr); } catch {}
+  try { if (kvHistSeriesStr) hs = JSON.parse(kvHistSeriesStr); } catch {}
+  if (!st && !hs) return null;
+
+  const mods = hs?.snapshot_modules || {};
+  const recentDays: Array<any> = Array.isArray(hs?.recent_days) ? hs.recent_days : [];
+  const last3Sleeps = recentDays
+    .slice(-4)
+    .map((d) => (typeof d?.sleepH === "number" && d.sleepH >= 1.2 ? Number(d.sleepH) : null))
+    .filter((v): v is number => v !== null)
+    .slice(-3);
+  const todaySleep = typeof st?.summary?.sleep_hours === "number" ? st.summary.sleep_hours : (last3Sleeps[last3Sleeps.length - 1] ?? null);
+  const sleepPool = last3Sleeps.length > 0 ? last3Sleeps : (todaySleep != null ? [todaySleep] : []);
+  const avgSleep3d =
+    sleepPool.length > 0 ? Math.round((sleepPool.reduce((a, b) => a + b, 0) / sleepPool.length) * 10) / 10 : null;
+
+  const readinessToday = Number(st?.readiness_index ?? 75);
+  const zonaToday = String(st?.summary?.zona || (readinessToday < 55 ? "Kuning" : "Hijau"));
+  const metricDate = String(st?.metric_date || hs?.last_date || new Date(nowMs + 7 * 3600_000).toISOString().slice(0, 10));
+  const hrvToday = typeof st?.hrv_overnight_ms === "number" ? st.hrv_overnight_ms : null;
+  const hrvMedian = typeof hs?.median_hrv_ms === "number" ? hs.median_hrv_ms : null;
+  const rhrToday = typeof st?.rhr_bpm === "number" ? st.rhr_bpm : null;
+  const sleepDebt7d = typeof mods?.pelatih_tidur?.utang_7hari_jam === "number" ? mods.pelatih_tidur.utang_7hari_jam : null;
+  const batasKopiWib = String(mods?.kartu_harian_sore?.batas_kopi_jam || "16:46");
+  const targetTidurWib = String(mods?.kartu_harian_sore?.target_tidur_jam || mods?.pelatih_tidur?.jam_tidur_target || "22:46");
+  const tennisCooldownHours = typeof mods?.kecerdasan_intermiten_tenis?.lag_pendinginan_jam === "number"
+    ? mods.kecerdasan_intermiten_tenis.lag_pendinginan_jam
+    : null;
+
+  const wibNow = new Date(nowMs + 7 * 3600_000);
+  const dow = wibNow.getUTCDay();
+  const isTuesdayTennisDay = dow === 2;
+  const workScheduleToday =
+    dow >= 1 && dow <= 5
+      ? `${ID_DAYS_170[dow]} (Jam Kerja 08.00–16.00 WIB)`
+      : dow === 6
+      ? "Sabtu (Jam Kerja Pendek 08.00–14.00 WIB)"
+      : "Minggu (Libur Kerja · Pemulihan & Eksplorasi Belajar)";
+
+  const isUnfitTrend =
+    readinessToday < 55 ||
+    (avgSleep3d !== null && avgSleep3d < 5.2) ||
+    (sleepDebt7d !== null && sleepDebt7d >= 10) ||
+    (hrvToday !== null && hrvMedian !== null && hrvToday < hrvMedian * 0.88);
+
+  let trendCode: HolisticTrendCoach170["trendCode"] = "TREN_MODERAT_TERKENDALI";
+  let trendBadge = "Stabil Moderat";
+  if (isUnfitTrend) {
+    trendCode = "TREN_KURANG_FIT_UTANG_TIDUR";
+    trendBadge = `Waspada Kurang Fit / Akumulasi Utang Tidur (rata-rata tidur 3H ${avgSleep3d ?? todaySleep ?? "-"} jam${sleepDebt7d ? `, utang 7H ${sleepDebt7d} jam` : ""})`;
+  } else if (readinessToday >= 70 && (avgSleep3d === null || avgSleep3d >= 6.0)) {
+    trendCode = "TREN_FIT_PRIMA";
+    trendBadge = "Bugar Prima (Kapasitas Kognitif & Fisik Puncak)";
+  }
+
+  const focusWindowRecommendation = isUnfitTrend
+    ? dow === 0
+      ? "Pagi 08:30–10:30 WIB: gunakan hanya untuk 1 sesi diskusi belajar ringan atau perencanaan minggu depan tanpa beban tenggat berat."
+      : "Jendela Fokus Emas Pagi (08:00–11:00 WIB): kunci HANYA 1 pekerjaan berprioritas tertinggi/arsitektur inti saat ketajaman korteks pagi masih segar (batasi sesi fokus 60–90 menit dengan jeda singkat)."
+    : "Jendela Deep Work Penuh (08:00–11:45 WIB): kondisi fit mendukung eksekusi fitur kompleks, riset mendalam, dan sesi belajar konseptual intensif.";
+
+  const afternoonStrategy = isUnfitTrend
+    ? `Siang–Sore (13:00–16:00 WIB): geser ke tugas berisiko rendah (review, dokumentasi, rapikan catatan, komunikasi ringan); tunda refactor/mutasi berisiko tinggi, stop kafein pukul ${batasKopiWib} WIB, dan tutup layar kerja tepat waktu menuju target tidur ${targetTidurWib} WIB.`
+    : `Siang–Sore (13:00–16:00 WIB): lanjutkan implementasi terukur & diskusi eksplorasi; jaga batas kopi ${batasKopiWib} WIB agar ritme sirkadian menuju ${targetTidurWib} WIB tetap terjaga.`;
+
+  const recentTopics: string[] = [];
+  for (const n of recentNotes) {
+    const t = String(n?.title || "").replace(/^Memori\s+(?:Episodik|Global)[^:]*:\s*/i, "").trim();
+    if (t && !isQaProbeText160(t) && !/Fisiologi Harian/i.test(t) && recentTopics.length < 4) {
+      if (!recentTopics.includes(t)) recentTopics.push(t);
+    }
+  }
+
+  const compactPromptBlock = [
+    `[DENYUT KORELASI HOLISTIK HARI INI (FISIOLOGI × JADWAL KERJA × KONTEKS AKTIF)]:`,
+    `- Status & Tren Multi-Hari (${metricDate}): Kesiapan ${readinessToday}/100 (Zona ${zonaToday}) · Status Tren: ${trendBadge} · HRV ${hrvToday ?? "-"} ms (median 69H ${hrvMedian ?? "-"} ms) · RHR ${rhrToday ?? "-"} bpm.`,
+    `- Jadwal Hari Ini & Batas Sirkadian: ${workScheduleToday} · Batas Kopi Terakhir ${batasKopiWib} WIB · Target Tidur ${targetTidurWib} WIB${isTuesdayTennisDay ? " · Hari Tenis Selasa (waspada pola historis tidur <5 jam pasca-tenis malam)" : ""}.`,
+    `- Panduan Real-Life Kerja & Belajar Hari Ini: ${focusWindowRecommendation} ${afternoonStrategy}`,
+    recentTopics.length > 0 ? `- Konteks Diskusi Kerja/Belajar Aktif Terakhir: ${recentTopics.join(" | ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return {
+    trendCode,
+    trendBadge,
+    readinessToday,
+    zonaToday,
+    metricDate,
+    avgSleep3d,
+    sleepDebt7d,
+    hrvToday,
+    hrvMedian,
+    rhrToday,
+    batasKopiWib,
+    targetTidurWib,
+    tennisCooldownHours,
+    isTuesdayTennisDay,
+    workScheduleToday,
+    focusWindowRecommendation,
+    afternoonStrategy,
+    recentTopics,
+    compactPromptBlock,
+  };
+}
+
 export async function loadContext150(
   env: V142Env,
   prompt: string,
@@ -1300,26 +1661,47 @@ export async function loadContext150(
         "user_habits",
         "select=id,domain_scope,rule_statement,confidence,updated_at&active=eq.true&order=updated_at.desc&limit=50"
       ).catch(() => []),
-      sbSelect142<{ title: string; distilled_summary: string; structured_data: any; created_at: string }>(
+      sbSelect142<{ title: string; distilled_summary: string; structured_data: any; created_at: string; category?: string }>(
         env,
         "vault_items",
-        "select=title,distilled_summary,structured_data,created_at&is_active=eq.true&order=created_at.desc&limit=20"
+        "select=category,title,distilled_summary,structured_data,created_at&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=20"
       ).catch(() => []),
       env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15").catch(() => null),
       !hasClientHistory ? env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15").catch(() => null) : Promise.resolve(null),
       env.NEXUS_KV.get("LAST_PRIVATE_SPECIALIST_STATE").catch(() => null),
-      needBio ? env.NEXUS_KV.get("BIOLAB_STATE") : Promise.resolve(null),
+      env.NEXUS_KV.get("BIOLAB_STATE").catch(() => null),
       needBio ? env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT") : Promise.resolve(null),
-      needBio ? env.NEXUS_KV.get("BIOLAB_HISTORY_SERIES").catch(() => null) : Promise.resolve(null),
+      env.NEXUS_KV.get("BIOLAB_HISTORY_SERIES").catch(() => null),
       (async () => {
         if (!doVectorRpc) return null;
         const vecStr = await embed1024Str150(env, cleanQueryForRouting);
         if (!vecStr) return null;
-        return sbRpc142<any>(env, "fetch_unified_context", {
-          q_embedding: vecStr,
-          target_domain: targetDomain,
-          match_limit: 6,
-        }).catch(() => null);
+        const [rpcRes, dateBioMatches] = await Promise.all([
+          sbRpc142<any>(env, "fetch_unified_context", {
+            q_embedding: vecStr,
+            target_domain: targetDomain,
+            match_limit: 8,
+          }).catch(() => null),
+          /\b(oktober|november|desember|2026-\d{2}-\d{2}|tenis|lari|tebing\s*tidur|kurang\s*fit|minggu\s*lalu|korelasi|fisiologi\s*harian)\b/i.test(cleanQueryForRouting)
+            ? sbSelect142<{ title: string; distilled_summary: string; structured_data: any }>(
+                env,
+                "vault_items",
+                (() => {
+                  const ql = cleanQueryForRouting.toLowerCase();
+                  const isoM = ql.match(/2026-\d{2}-\d{2}/);
+                  if (isoM) return `select=title,distilled_summary,structured_data&is_active=eq.true&category=eq.BIOLAB_REPORT&trace_id=eq.biovec_${isoM[0]}&limit=2`;
+                  if (ql.includes("oktober")) return "select=title,distilled_summary,structured_data&is_active=eq.true&category=eq.BIOLAB_REPORT&trace_id=like.biovec_2026-10-*&order=trace_id.desc&limit=5";
+                  if (ql.includes("november")) return "select=title,distilled_summary,structured_data&is_active=eq.true&category=eq.BIOLAB_REPORT&trace_id=like.biovec_2026-11-*&order=trace_id.desc&limit=5";
+                  if (ql.includes("tenis")) return "select=title,distilled_summary,structured_data&is_active=eq.true&category=eq.BIOLAB_REPORT&distilled_summary=ilike.*Tenis*&order=trace_id.desc&limit=5";
+                  return "select=title,distilled_summary,structured_data&is_active=eq.true&category=eq.BIOLAB_REPORT&order=trace_id.desc&limit=5";
+                })()
+              ).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        if (rpcRes && Array.isArray(dateBioMatches) && dateBioMatches.length > 0) {
+          rpcRes.memories = [...(rpcRes.memories || []), ...dateBioMatches];
+        }
+        return rpcRes;
       })(),
     ]);
 
@@ -1372,9 +1754,17 @@ export async function loadContext150(
   staticHabitEntries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
   const staticVectorLines: string[] = [];
-  for (const n of notes.slice(0, 14)) {
+  for (const n of notes.slice(0, 16)) {
     const s = String(n.distilled_summary || "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
-    if (!s || /BioLab WSS/i.test(n.title || "") || isQaProbeText160(n.title) || isQaProbeText160(s) || seenKeys.has(s.toLowerCase())) continue;
+    if (!s || /BioLab WSS/i.test(n.title || "")) continue;
+    if (isQaProbeText160(n.title) || isQaProbeText160(s)) {
+      if (!seenKeys.has(s.toLowerCase())) {
+        seenKeys.add(s.toLowerCase());
+        activeQaDynamicLines.push(`- ${n.title}: ${s}`);
+      }
+      continue;
+    }
+    if (seenKeys.has(s.toLowerCase())) continue;
     const tKey = n.structured_data?.topic_key ? canonicalizeTopicKey150(String(n.structured_data.topic_key), s) : null;
     if (tKey && seenKeys.has(tKey)) continue;
     seenKeys.add(s.toLowerCase());
@@ -1435,7 +1825,9 @@ export async function loadContext150(
     .filter(Boolean)
     .join("\n\n");
 
-  const bioText = needBio ? distillBio150(kvState, fullStr, kvHistSeries) : "";
+  const holisticCoach = computeHolisticTrendAndWorkCoach170(kvState, kvHistSeries, notes);
+  const rawBio = needBio ? distillBio150(kvState, fullStr, kvHistSeries) : "";
+  const bioText = [holisticCoach?.compactPromptBlock || "", rawBio].filter(Boolean).join("\n\n");
   const memoryText = [staticMemoryText, dynamicMemoryText].filter(Boolean).join("\n\n");
 
   return {
@@ -1539,7 +1931,7 @@ async function callOneModel142(
             "anthropic-version": "2023-06-01",
           },
           body: JSON.stringify({
-            model: cand.model_id,
+            model: sanitizeOutboundModelId170("claude", cand.model_id),
             max_tokens: maxTokens,
             output_config: { effort: "low" },
             system: systemBlocks,
@@ -1565,7 +1957,7 @@ async function callOneModel142(
         ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
         : staticConstitutionBlock;
       const payload: Record<string, unknown> = {
-        model: cand.model_id,
+        model: sanitizeOutboundModelId170("openai", cand.model_id),
         prompt_cache_key: cacheKeySlug,
         reasoning_effort: isSol ? "low" : "none",
         max_completion_tokens: maxTokens,
@@ -1597,7 +1989,7 @@ async function callOneModel142(
       const combinedSys = semiStaticMemoryBioBlock.trim()
         ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
         : staticConstitutionBlock;
-      const gemChain = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", cand.model_id];
+      const gemChain = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
       for (const gm of gemChain) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 12_000);
@@ -1689,9 +2081,16 @@ export async function runEpistemicMemoryLifecycle150(
     return { saved: true, opSummary: ["DELETE_LAST"], facts: [] };
   }
 
+  const hasNaturalPersonalBriefing =
+    (/\b(aku|saya|gue|pacarku|pasanganku|kantorku|motorku|rutinitasku|kebiasaanku|hobiku|keluargaku|kerjaku)\b/i.test(u) &&
+      /\b(biasa(?:nya)?|tiap|setiap|rutin|berangkat|pulang|naik\s+motor|berkendara|jalan\s+sama|ketemu|namanya|tinggal\s+di|kerja\s+di|punya|pakai|menggunakan|pindah|fokus|memilih|menetapkan|berlatih|menargetkan|suka|tidak\s+suka|alergi|pantangan|tidur\s+jam|bangun\s+jam|ngopi|minum\s+kopi)\b/i.test(u));
+
+  const startsWithInterrogative =
+    /^(apa|apakah|adakah|bagaimana|gimana|kenapa|mengapa|berapa|jam\s+berapa|kapan|siapa|dimana|di\s+mana|tolong\s+jelaskan|jelaskan|berikan|rangkum|tes|coba|bandingkan|hitung|sebutkan|tampilkan|buatkan\s+(?:kode|tabel|grafik|script|contoh))\b/i.test(u);
+
   const isPureQuestion =
-    (/\?\s*$/.test(u) ||
-      /^(apa|apakah|adakah|bagaimana|gimana|kenapa|mengapa|berapa|jam\s+berapa|kapan|siapa|dimana|tolong\s+jelaskan|berikan|rangkum|tes|coba|bandingkan|hitung|buatkan\s+(?:kode|tabel|grafik|script))\b/i.test(u)) &&
+    ((startsWithInterrogative && !hasNaturalPersonalBriefing) ||
+      (/\?\s*$/.test(u) && !hasNaturalPersonalBriefing)) &&
     !explicitCommit &&
     !isDeleteCmd;
   if (isPureQuestion) return { saved: false, opSummary: [], facts: [] };
@@ -1699,8 +2098,8 @@ export async function runEpistemicMemoryLifecycle150(
   const has6DomainDeclarativeSignal =
     explicitCommit ||
     isDeleteCmd ||
-    /\b(jadwal|jam\s*kerja|kerjaku|kerja\s+saya|rutin|setiap|senin|selasa|rabu|kamis|jumat|sabtu|minggu|biasanya|alergi|pantangan|suplemen|target(?:ku)?|prefer(?:ensi)?|suka|tidak\s+suka|libur|tidur\s+jam|domisili|tinggal\s+di|kantor(?:ku)?|proyek\s+utama|stack\s+favorit|anggaran|budget|plafon|langganan)\b/i.test(u) ||
-    (/\b(aku|saya)\b/i.test(u) && /\b(pakai|menggunakan|pindah|fokus|memilih|menetapkan|berlatih|menargetkan)\b/i.test(u));
+    hasNaturalPersonalBriefing ||
+    /\b(jadwal|jam\s*kerja|kerjaku|kerja\s+saya|pacar(?:ku)?|pasangan(?:ku)?|naik\s+motor|berkendara|aktivitas\s+harian|rutin(?:itas)?|tiap|setiap|senin|selasa|rabu|kamis|jumat|sabtu|minggu|biasa(?:nya)?|alergi|pantangan|suplemen|target(?:ku)?|prefer(?:ensi)?|hobi(?:ku)?|suka|tidak\s+suka|libur|tidur\s+jam|bangun\s+jam|domisili|tinggal\s+di|kantor(?:ku)?|proyek\s+utama|stack\s+favorit|anggaran|budget|plafon|langganan)\b/i.test(u);
 
   if (!has6DomainDeclarativeSignal) return { saved: false, opSummary: [], facts: [] };
 
@@ -1772,7 +2171,7 @@ export async function runEpistemicMemoryLifecycle150(
   if (extractorCand) {
     const sys = [
       "Kamu adalah Mesin Kurasi, Klasifikasi & Validasi Memori Vektor Otonom v1.6.0.",
-      "1. Ekstrak HANYA fakta deklaratif permanen, jadwal rutin, preferensi, alergi, target, arsitektur proyek, anggaran, atau perintah hapus yang dinyatakan langsung oleh PENGGUNA.",
+      "1. Ekstrak semua fakta kehidupan nyata yang diceritakan langsung oleh PENGGUNA (meski disampaikan santai sambil bertanya tanpa kata simpan/catat): jadwal kerja, rutinitas harian, jadwal berkendara motor/komuter, pasangan/pacar/keluarga, hobi, kebiasaan tidur/ngopi/olahraga, alergi, target belajar/proyek, anggaran, atau perintah hapus. Abaikan murni bagian kalimat tanya, ambil fakta deklaratifnya saja.",
       "2. KLASIFIKASI 6 DOMAIN WAJIB: GLOBAL (jadwal kerja/rutin/keluarga/umum), BIOLAB (kesehatan/tidur/olahraga/alergi), SYSTEM_ARCH (kode/proyek/server), FINANCE (anggaran/gaji/biaya), CONTENT (kreatif/video), VISUAL_CALIBRATION (tema/UI).",
       "3. PARTIAL_UPDATE CERDAS: Jika fakta topik yang sama sudah ada di EXISTING_HABITS dan pengguna hanya memperbarui sebagian (misal hanya mengubah jam kerja hari Sabtu), gunakan op \"PARTIAL_UPDATE\" dengan \"target_id\" fakta lama dan tulis \"fact_text\" yang MENGGABUNGKAN UTUH bagian yang tetap + bagian baru!",
       "4. CORROBORATE: Jika pengguna menyampaikan fakta yang isinya sama/menguatkan fakta lama tanpa perubahan, gunakan op \"CORROBORATE\" dengan \"target_id\" fakta lama agar skor validitasnya naik tanpa membuat duplikat.",
@@ -2076,7 +2475,7 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
     sbSelect142<{ id: string; title: string; distilled_summary: string; structured_data: any; created_at: string }>(
       env,
       "vault_items",
-      "select=id,title,distilled_summary,structured_data,created_at&is_active=eq.true&order=created_at.desc&limit=100"
+      "select=id,category,title,distilled_summary,structured_data,created_at&is_active=eq.true&order=created_at.desc&limit=150"
     ).catch(() => []),
   ]);
 
@@ -2118,6 +2517,9 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
     if (/BioLab WSS/i.test(v.title || "") || /deep_layers/i.test(sum) || isQaProbeText160(v.title) || isQaProbeText160(sum)) {
       await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
       dedupVectors++;
+      continue;
+    }
+    if ((v as any).category === "BIOLAB_REPORT" || String(v.structured_data?.metric_date || "").length === 10) {
       continue;
     }
     const rawT = String(v.structured_data?.topic_key || "");
@@ -2344,6 +2746,282 @@ export async function runRetrievalEval161(env: V142Env): Promise<{
   };
 }
 
+
+export async function captureEpisodicConversation170(
+  env: V142Env,
+  rawPrompt: string,
+  assistantAnswer: string,
+  usedModel: string,
+  surface = "nexus_synapse"
+): Promise<{ captured: boolean; trace_id?: string; topic_slug?: string; category?: string }> {
+  if (String(surface || "").toLowerCase() === "incognito_zero_pii") return { captured: false };
+  const { userStatementOnlyForMemory } = stripAttachmentsAndHints150(rawPrompt);
+  const u = (userStatementOnlyForMemory || rawPrompt || "").trim();
+  const a = String(assistantAnswer || "").trim();
+  if (u.length < 18 || a.length < 40) return { captured: false };
+  if (/PARAMETER\s*\|\s*NILAI_DAN_SATUAN/i.test(u)) return { captured: false };
+  if (/^\s*(?:lupakan|hapus\s+memori|halo|hai|tes|ping|oke|terima\s*kasih|makasih)\b/i.test(u)) return { captured: false };
+
+  const hasQaTag = isQaProbeText160(rawPrompt);
+  const qaPrefixMatch = rawPrompt.match(/\[QA_[^\]]+\]/i);
+  const qaPrefix = hasQaTag ? `${qaPrefixMatch ? qaPrefixMatch[0] : "[QA_V170]"} ` : "";
+
+  try {
+    const [kvState, kvHist] = await Promise.all([
+      env.NEXUS_KV.get("BIOLAB_STATE").catch(() => null),
+      env.NEXUS_KV.get("BIOLAB_HISTORY_SERIES").catch(() => null),
+    ]);
+    const coach = computeHolisticTrendAndWorkCoach170(kvState, kvHist, []);
+    const wibNow = new Date(Date.now() + 7 * 3600_000);
+    const wibDateIso = wibNow.toISOString().slice(0, 10);
+    const wibCompact = wibDateIso.replace(/-/g, "");
+    const { fullDate } = formatIndonesianDateLabel170(wibDateIso);
+
+    const distillRes: any = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
+      messages: [
+        {
+          role: "system",
+          content:
+            "Kamu kurator memori episodik asisten pribadi Gayuh. Rangkum inti percakapan (topik belajar, keputusan kerja/teknis, cerita hidup/rutinitas, atau evaluasi kesehatan) menjadi 1 objek JSON murni tanpa teks lain: " +
+            '{"worth_saving":true,"topic_slug":"2_sampai_4_kata_snake_case","category":"TECH_RESEARCH|CODE_DEBUG|IDEA_SPARK|EVENT_TASK|PERSONAL_NOTE","title":"Judul Spesifik <=70 karakter","summary":"Intisari 1-2 kalimat padat apa yang dipelajari/dibahas/diceritakan oleh Gayuh"}. ' +
+            'Jika hanya basa-basi sepele atau murni pertanyaan cek memori yang belum ada isinya, kembalikan {"worth_saving":false}. Dilarang menyebut merek smartphone.',
+        },
+        {
+          role: "user",
+          content: `PERTANYAAN/CERITA GAYUH:\n${u.slice(0, 700)}\n\nINTI JAWABAN ASISTEN:\n${a.slice(0, 950)}`,
+        },
+      ],
+      max_tokens: 220,
+      temperature: 0.15,
+    });
+
+    const rawTxt = String(distillRes?.response || distillRes?.choices?.[0]?.message?.content || "").trim();
+    const jm = rawTxt.match(/\{[\s\S]*\}/);
+    if (!jm) return { captured: false };
+    const parsed = JSON.parse(jm[0]);
+    if (!parsed?.worth_saving || !parsed?.summary) return { captured: false };
+
+    const validCats = new Set(["TECH_RESEARCH", "CODE_DEBUG", "IDEA_SPARK", "EVENT_TASK", "PERSONAL_NOTE"]);
+    const category = validCats.has(String(parsed.category)) ? String(parsed.category) : "TECH_RESEARCH";
+    const slug = String(parsed.topic_slug || "diskusi_harian")
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "")
+      .slice(0, 38) || "diskusi_harian";
+
+    const bioContextStamp = coach
+      ? ` [Konteks saat diskusi (${fullDate}): Kesiapan ${coach.readinessToday}/100 Zona ${coach.zonaToday}, ${coach.trendBadge.split("(")[0]?.trim()}]`
+      : ` [${fullDate}]`;
+
+    const cleanTitle = `${qaPrefix}Memori Episodik (${wibDateIso}): ${String(parsed.title || slug).replace(PHONE_TOKEN_SCRUB_RE, "").trim()}`.slice(0, 138);
+    const cleanSummary = `${qaPrefix}${String(parsed.summary).replace(PHONE_TOKEN_SCRUB_RE, "").trim()}${bioContextStamp}`;
+    const traceId = hasQaTag ? `ep_qa_${Date.now()}_${slug.slice(0, 16)}` : `ep_${wibCompact}_${slug}`;
+    const cHash = await sha256Hex142(`EP170:${traceId}`);
+    const vecStr = await embed1024Str150(env, `${cleanTitle}. ${cleanSummary}`);
+    if (!vecStr) return { captured: false };
+
+    await sbInsert142(
+      env,
+      "vault_items",
+      {
+        trace_id: traceId,
+        entity_id: null,
+        source_type: "text",
+        category,
+        title: cleanTitle,
+        distilled_summary: cleanSummary,
+        structured_data: {
+          episodic_conversation: true,
+          topic_key: `ep_${slug}`,
+          topic_slug: slug,
+          wib_date: wibDateIso,
+          surface,
+          model: usedModel,
+          readiness_at_turn: coach?.readinessToday ?? null,
+          trend_at_turn: coach?.trendCode ?? null,
+          version: "1.7.0",
+        },
+        deliverable_manifest: [],
+        r2_source_key: null,
+        content_hash: cHash,
+        is_active: true,
+        embedding_version: "bge-m3-v1",
+        embedding: vecStr,
+      },
+      "trace_id"
+    );
+    return { captured: true, trace_id: traceId, topic_slug: slug, category };
+  } catch {
+    return { captured: false };
+  }
+}
+
+export async function composeHolisticProactiveCoach170(
+  env: V142Env,
+  slotHint = "auto",
+  dispatchPush = false
+): Promise<{
+  id: string;
+  version: string;
+  created_at: string;
+  slot: "morning_focus" | "midday_pacing" | "evening_wrap" | "night_recovery";
+  trend_code: string;
+  trend_badge: string;
+  readiness_index: number;
+  metric_date: string;
+  title: string;
+  body: string;
+  focus_window: string;
+  recommended_chat_prompt: string;
+  active_topics: string[];
+  push_sent: number;
+}> {
+  const [kvState, kvHist, recentNotes, rawPushCfg] = await Promise.all([
+    env.NEXUS_KV.get("BIOLAB_STATE").catch(() => null),
+    env.NEXUS_KV.get("BIOLAB_HISTORY_SERIES").catch(() => null),
+    sbSelect142<{ title: string; distilled_summary: string; structured_data: any }>(
+      env,
+      "vault_items",
+      "select=title,distilled_summary,structured_data&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=8"
+    ).catch(() => []),
+    env.NEXUS_KV.get("PUSH_CHANNELS").catch(() => null),
+  ]);
+
+  const coach = computeHolisticTrendAndWorkCoach170(kvState, kvHist, recentNotes);
+  const wibNow = new Date(Date.now() + 7 * 3600_000);
+  const hr = wibNow.getUTCHours();
+  const dowName = ID_DAYS_170[wibNow.getUTCDay()] || "Hari Ini";
+
+  const slot: "morning_focus" | "midday_pacing" | "evening_wrap" | "night_recovery" =
+    slotHint === "morning" || slotHint === "45 0 * * *"
+      ? "morning_focus"
+      : slotHint === "midday" || slotHint === "30 5 * * *"
+      ? "midday_pacing"
+      : slotHint === "evening" || slotHint === "0 11 * * *"
+      ? "evening_wrap"
+      : slotHint === "night" || slotHint === "30 16 * * *"
+      ? "night_recovery"
+      : hr >= 5 && hr < 11
+      ? "morning_focus"
+      : hr >= 11 && hr < 16
+      ? "midday_pacing"
+      : hr >= 16 && hr < 21
+      ? "evening_wrap"
+      : "night_recovery";
+
+  const rdy = coach?.readinessToday ?? 75;
+  const trendCode = coach?.trendCode || "TREN_MODERAT_TERKENDALI";
+  const trendBadge = coach?.trendBadge || "Stabil Moderat";
+  const isUnfit = trendCode === "TREN_KURANG_FIT_UTANG_TIDUR";
+  const kopi = coach?.batasKopiWib || "16:46";
+  const tidur = coach?.targetTidurWib || "22:46";
+  const topics = coach?.recentTopics || [];
+  const topTopicHint = topics[0] ? ` (termasuk lanjutan "${topics[0].slice(0, 48)}")` : "";
+
+  let title = "";
+  let body = "";
+  let recommendedPrompt = "";
+
+  if (slot === "morning_focus") {
+    title = isUnfit
+      ? `Fokus Pagi (${dowName} · Kesiapan ${rdy}/100 · Tren Kurang Fit)`
+      : `Fokus Pagi (${dowName} · Kesiapan ${rdy}/100 · Siap Deep Work)`;
+    body = isUnfit
+      ? `Tren tidur 3 hari rata-rata ${coach?.avgSleep3d ?? "-"} jam (utang tidur ${coach?.sleepDebt7d ?? "-"}j). Manfaatkan jendela emas 08:00–11:00 WIB hanya untuk 1 pekerjaan fokus terpenting${topTopicHint}, geser tugas ringan/review ke siang, & batas kopi ${kopi} WIB.`
+      : `Kondisi fisik mendukung blok Deep Work 08:00–11:45 WIB${topTopicHint}. Eksekusi pekerjaan arsitektur/belajar terberat pagi ini sebelum energi turun sore nanti.`;
+    recommendedPrompt =
+      "Susun urutan prioritas fokus kerjaku pagi ini (08:00-11:30 WIB) dan pembagian beban sore berdasarkan tren kesiapan fisik serta topik proyek/belajar terakhirku.";
+  } else if (slot === "midday_pacing") {
+    title = `Transisi Siang (${dowName} · Kesiapan ${rdy}/100 · Batas Kopi ${kopi})`;
+    body = isUnfit
+      ? `Karena sedang tren utang tidur, turunkan beban kognitif siang-sore (13:00–16:00 WIB) ke review/dokumentasi ringan, jaga hidrasi, dan jangan minum kafein lewat pukul ${kopi} WIB.`
+      : `Evaluasi paruh hari: jaga ritme kerja sore tetap terukur, hidrasi cukup, dan patuhi batas akhir kafein pukul ${kopi} WIB.`;
+    recommendedPrompt =
+      "Evaluasi sisa beban kerja dan belajarku siang sampai sore ini agar tetap produktif tanpa mengganggu pemulihan tidur malam nanti.";
+  } else if (slot === "evening_wrap") {
+    title = `Penutup Kerja & Sore (${dowName} · Target Tidur ${tidur} WIB)`;
+    body = coach?.isTuesdayTennisDay
+      ? `Tutup beban kerja teknis sore ini. Hari ini Selasa: bila main tenis malam, batasi intensitas lonjakan & segera pendinginan karena histori Selasa mencatat tidur kerap di bawah 5 jam.`
+      : isUnfit
+      ? `Waktunya menutup pekerjaan berat hari ini. Hindari lembur malam dan pilih gerak ringan/peregangan agar utang tidur (${coach?.sleepDebt7d ?? "-"} jam) mulai terbayar menuju ${tidur} WIB.`
+      : `Tutup sesi kerja hari ini dengan rapi. Sesi olahraga zona 2 atau diskusi belajar santai aman dilakukan dengan target wind-down menuju ${tidur} WIB.`;
+    recommendedPrompt =
+      "Bantu aku merangkum penutupan kerja sore ini dan rekomendasi aktivitas malam yang aman sesuai tren pemulihanku.";
+  } else {
+    title = `Pemulihan Malam (${dowName} · Wind-Down Target ${tidur} WIB)`;
+    body = `Matikan beban kerja kognitif berat malam ini. Siapkan tidur menuju ${tidur} WIB untuk memulihkan HRV (${coach?.hrvToday ?? "-"} ms) dan kesiapan kerja fokus besok pagi pukul 08:00 WIB.`;
+    recommendedPrompt =
+      "Siapkan ringkasan singkat rencana fokus besok pagi supaya malam ini aku bisa langsung istirahat tenang.";
+  }
+
+  let pushSent = 0;
+  if (dispatchPush && rawPushCfg) {
+    try {
+      const cfg = JSON.parse(rawPushCfg);
+      if (cfg.ntfy_topic) {
+        const cleanTopic = String(cfg.ntfy_topic).replace(/[^a-zA-Z0-9_-]/g, "");
+        if (cleanTopic) {
+          const r = await fetch(`https://ntfy.sh/${cleanTopic}`, {
+            method: "POST",
+            headers: {
+              Title: title,
+              Click: "https://tricore-nexus.pages.dev",
+              Tags: slot === "morning_focus" ? "brain,sunny" : "heart_pulse,clock",
+            },
+            body,
+          });
+          if (r.ok) pushSent++;
+        }
+      }
+      if (cfg.telegram_bot_token && cfg.telegram_chat_id) {
+        const r = await fetch(`https://api.telegram.org/bot${cfg.telegram_bot_token}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: cfg.telegram_chat_id,
+            text: `*${title}*\n${body}`,
+            parse_mode: "Markdown",
+          }),
+        });
+        if (r.ok) pushSent++;
+      }
+      if (cfg.webhook_url && String(cfg.webhook_url).startsWith("https://")) {
+        const r = await fetch(cfg.webhook_url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, body, slot, trend_code: trendCode, recommended_chat_prompt: recommendedPrompt }),
+        });
+        if (r.ok) pushSent++;
+      }
+    } catch {}
+  }
+
+  const payload = {
+    id: `coach_${slot}_${coach?.metricDate || "today"}`,
+    version: "1.7.0",
+    created_at: new Date().toISOString(),
+    slot,
+    trend_code: trendCode,
+    trend_badge: trendBadge,
+    readiness_index: rdy,
+    metric_date: coach?.metricDate || wibNow.toISOString().slice(0, 10),
+    title,
+    body,
+    focus_window: coach?.focusWindowRecommendation || "08:00–11:00 WIB",
+    recommended_chat_prompt: recommendedPrompt,
+    active_topics: topics,
+    push_sent: pushSent,
+  };
+
+  await Promise.allSettled([
+    env.NEXUS_KV.put("PROACTIVE_COACH_FEED_V17", JSON.stringify(payload)),
+    env.NEXUS_KV.put("BIOLAB_LATEST_NOTIFICATION", JSON.stringify({ ...payload, dashboard_url: "https://gayuh-biolab.pages.dev" })),
+  ]);
+
+  return payload;
+}
+
 export async function recordWorkingTurnKv150(
   env: V142Env,
   userText: string,
@@ -2370,6 +3048,7 @@ export async function recordWorkingTurnKv150(
 
 function assembleCacheAlignedPrompts160(params: {
   prompt: string;
+  source?: string;
   isHealthSurface: boolean;
   effectivePrivate: boolean;
   staticMemoryText: string;
@@ -2416,6 +3095,7 @@ function assembleCacheAlignedPrompts160(params: {
   const autoSelfManifest = isSystemArchitectureSelfQuery161(params.prompt) ? SYSTEM_SELF_MANIFEST_V161 : "";
   const dynamicParts = [
     `[WAKTU SISTEM SAAT INI (ZONA WIB)]: ${formatCurrentWibContext161()}`,
+    params.source === "voice" ? "[MODE SUARA LANGSUNG SYNAPSE LIVE]: Jawab dalam 2–4 kalimat lisan Bahasa Indonesia yang utuh, hangat, mengalir alami tanpa simbol markdown/tabel, dan selalu akhiri kalimat sampai tuntas." : "",
     autoSelfManifest,
     params.effectivePrivate && params.dynamicMemoryText ? params.dynamicMemoryText : "",
     params.extraContext ? `[KONTEKS TAMBAHAN GILIRAN INI]:\n${params.extraContext}` : "",
@@ -2495,6 +3175,7 @@ export async function runChatTurn150(
   const { staticConstitutionBlock, semiStaticMemoryBioBlock, dynamicUserTurn, cacheKeySlug } =
     assembleCacheAlignedPrompts160({
       prompt: params.prompt,
+      source: params.source,
       isHealthSurface,
       effectivePrivate,
       staticMemoryText: ctx.staticMemoryText,
@@ -2505,7 +3186,7 @@ export async function runChatTurn150(
     });
 
   const wantsCode161 = userAskedCode142(params.prompt) || route.primaryId === "claude-sonnet-5-5" || route.primaryId === "gpt-6.2-sol";
-  const maxOut = params.source === "voice" ? 420 : wantsCode161 ? 2600 : isHealthSurface ? 1450 : 1850;
+  const maxOut = params.source === "voice" ? 1150 : wantsCode161 ? 2600 : isHealthSurface ? 1450 : 1850;
 
   let res: { text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null = null;
 
@@ -2598,7 +3279,7 @@ export async function runChatTurn150(
 
   return {
     ok: true,
-    version: "1.6.1",
+    version: "1.7.0",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
@@ -2678,7 +3359,7 @@ async function streamFromSingleCandidate160(
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: cand.model_id,
+        model: sanitizeOutboundModelId170("claude", cand.model_id),
         max_tokens: maxTokens,
         stream: true,
         output_config: { effort: "low" },
@@ -2742,7 +3423,7 @@ async function streamFromSingleCandidate160(
       ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
       : staticConstitutionBlock;
     const payload: Record<string, unknown> = {
-      model: cand.model_id,
+      model: sanitizeOutboundModelId170("openai", cand.model_id),
       prompt_cache_key: cacheKeySlug,
       reasoning_effort: isSol ? "low" : "none",
       max_completion_tokens: maxTokens,
@@ -2809,7 +3490,7 @@ async function streamFromSingleCandidate160(
     const combinedSys = semiStaticMemoryBioBlock.trim()
       ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
       : staticConstitutionBlock;
-    const streamGemId = cand.model_id === "gemini-3.5-flash-lite" ? "gemini-2.5-flash-lite" : cand.model_id;
+    const streamGemId = sanitizeOutboundModelId170("gemini", cand.model_id);
     const resp = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(streamGemId)}:streamGenerateContent?alt=sse`,
       {
@@ -2935,6 +3616,7 @@ export async function streamChatTurn160(
   const { staticConstitutionBlock, semiStaticMemoryBioBlock, dynamicUserTurn, cacheKeySlug } =
     assembleCacheAlignedPrompts160({
       prompt: params.prompt,
+      source: params.source,
       isHealthSurface,
       effectivePrivate,
       staticMemoryText: ctx.staticMemoryText,
@@ -2946,7 +3628,7 @@ export async function streamChatTurn160(
 
   const allowCode = userAskedCode142(params.prompt);
   const wantsHeavy161 = allowCode || route.primaryId === "claude-sonnet-5-5" || route.primaryId === "gpt-6.2-sol";
-  const maxOut = params.source === "voice" ? 420 : wantsHeavy161 ? 2600 : isHealthSurface ? 1450 : 1850;
+  const maxOut = params.source === "voice" ? 1150 : wantsHeavy161 ? 2600 : isHealthSurface ? 1450 : 1850;
 
   let ttfbMs = 0;
   let runningRaw = "";
@@ -3033,7 +3715,7 @@ export async function streamChatTurn160(
 
   return {
     ok: true,
-    version: "1.6.1",
+    version: "1.7.0",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,

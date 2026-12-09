@@ -18,11 +18,11 @@ export interface ScoredRuntimeModel {
   detected_tier: string;
 }
 
-export const SYSTEM_SELF_MANIFEST_V161 = `[MANIFES ARSITEKTUR RESMI EKOSISTEM SOVEREIGN GAYUH (v1.6.1 — SINGLE-TENANT PRIBADI)]:
-- Topologi Cloud Backend (v1.6.1):
+export const SYSTEM_SELF_MANIFEST_V161 = `[MANIFES ARSITEKTUR RESMI EKOSISTEM SOVEREIGN GAYUH (v1.7.0 — SINGLE-TENANT PRIBADI)]:
+- Topologi Cloud Backend (v1.7.0):
   1) TriCore Nexus Cloud (https://tricore-nexus.pages.dev, Cloudflare Pages Functions): router orkestrasi 5 model Frontier (Claude Haiku 5.5, Claude Sonnet 5.5, OpenAI GPT-6 Luna, OpenAI GPT-6.2 Sol, Gemini 3.5 Flash-Lite), Sidang 3-Cortex (/v1/nexus-stream dengan Ketua + Kritikus Lintas-Provider 2-tahap), streaming SSE universal (/v1/chat-stream), Live Voice WebSocket (/v1/biolab-live), ekstraktor multimodal PDF/Vision R2 (/v1/vision-extract), dan panel admin brankas (/v1/vault-admin).
-  2) Precision Cron Worker (https://tricore-nexus-cron.gayuhtri.workers.dev, v1.6.1): pemicu sinkronisasi Garmin 4x sehari (07:45, 12:30, 18:00, 23:30 WIB), detektor anomali fisiologi & briefing proaktif (/briefing), auto-compactor memori, hard-purge vektor nonaktif, serta TTL 30-hari GC untuk prefix sementara uploads/*.
-  3) Gayuh BioLab Edge & Garmin Pipeline (https://gayuh-biolab.pages.dev, v1.6.1): sinkronisasi longitudinal 69+ hari Garmin Forerunner 965 ke R2 snapshot.json, SQLite app.db ber-kunci ETag optimistik, dan Supabase biolab_daily_metrics.
+  2) Precision Cron Worker (https://tricore-nexus-cron.gayuhtri.workers.dev, v1.7.0): pemicu sinkronisasi Garmin 4x sehari (07:45, 12:30, 18:00, 23:30 WIB), detektor anomali fisiologi & briefing proaktif (/briefing), auto-compactor memori, hard-purge vektor nonaktif, serta TTL 30-hari GC untuk prefix sementara uploads/*.
+  3) Gayuh BioLab Edge & Garmin Pipeline (https://gayuh-biolab.pages.dev, v1.7.0): sinkronisasi longitudinal 69+ hari Garmin Forerunner 965 ke R2 snapshot.json, SQLite app.db ber-kunci ETag optimistik, dan Supabase biolab_daily_metrics.
   4) Penyimpanan & Memori Vektor Global: Supabase Postgres + pgvector 1024-dimensi (@cf/baai/bge-m3) pada tabel user_habits (kanon 6-domain ber-versi v1->v2 + PINNED), vault_items (indeks HNSW semantik), context_entities, serta Cloudflare R2 (VAULT_R2) & KV (NEXUS_KV) dengan 2-Layer Deterministic Prefix Prompt Caching (cache hit 83-94% & live ledger WALLET_TELEMETRY_V14).
 - Aplikasi Android Native Aktif:
   1) Nexus Synapse v1.1.0 (id.gayuh.nexus.synapse, Jetpack Compose): asisten utama pengganti ChatGPT/Claude/Gemini dengan AST Markdown native, kartu visual dinamis (KPI, Tabel, Grafik, Linimasa), Brankas Memori Global CRUD in-app, Mode Tanpa Memori (Incognito), Share Sheet & R2 upload, serta Live Voice.
@@ -144,6 +144,25 @@ export function computeSeff(m: {
   const qHeadroom = tierBase * ratio;
   const score = 0.5 * gReason + 0.3 * ((elo - 1000) / 10) + 0.2 * qHeadroom;
   return Math.round(score * 100) / 100;
+}
+
+export function sanitizeOutboundModelId170(provider: string, rawModelId: string): string {
+  const m = String(rawModelId || "").trim().toLowerCase();
+  if (provider === "claude") {
+    if (m === "claude-sonnet-5-5" || m.includes("sonnet")) return "claude-sonnet-5-5";
+    return "claude-haiku-5-5";
+  }
+  if (provider === "openai") {
+    if (m === "gpt-6.2-sol" || m.includes("6.2") || m.includes("sol") || (m.startsWith("gpt-4") && !m.includes("mini"))) {
+      return "gpt-6.2-sol";
+    }
+    return "gpt-6-luna";
+  }
+  if (provider === "gemini") {
+    if (m === "gemini-2.5-flash") return "gemini-2.5-flash";
+    return "gemini-2.5-flash-lite";
+  }
+  return rawModelId;
 }
 
 const CANONICAL_FRONTIER_SPECS: Array<{
@@ -393,9 +412,7 @@ async function trySingleFrontierCall161(
 
       const normalizeGem = (id: string) =>
         id.startsWith("gemini-") ? id.replace(/-lite-lite$/, "-lite") : "gemini-2.5-flash-lite";
-      const chain = Array.from(
-        new Set(["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", normalizeGem(model.model_id)])
-      );
+      const chain = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
       let resp: Response | null = null;
       for (const candId of chain) {
         resp = await tryGeminiModel(candId);
@@ -453,7 +470,7 @@ async function trySingleFrontierCall161(
             "anthropic-version": "2023-06-01",
           },
           body: JSON.stringify({
-            model: model.model_id,
+            model: sanitizeOutboundModelId170("claude", model.model_id),
             max_tokens: maxTokens,
             output_config: { effort: "low" },
             system: sysField,
@@ -506,8 +523,9 @@ async function trySingleFrontierCall161(
             ]
           : augmentedUserPrompt;
 
+      const safeOpenAiId = sanitizeOutboundModelId170("openai", model.model_id);
       const payload: Record<string, unknown> = {
-        model: model.model_id,
+        model: safeOpenAiId,
         max_completion_tokens: maxTokens,
         messages: [
           { role: "system", content: systemPrompt },

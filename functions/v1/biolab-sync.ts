@@ -1,6 +1,6 @@
 import { computeBioInterruptionScore } from "../lib/cognitive";
 import { sha256Hex } from "../lib/crypto";
-import { backfillBiolabHistoryFromR2_160 } from "../lib/synapse-v142-engine";
+import { backfillBiolabHistoryFromR2_160, composeHolisticProactiveCoach170, upsertSingleDailyBiolabVector170 } from "../lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert } from "../lib/supabase";
 import type { Env, NexusRequestData } from "../lib/types";
 
@@ -294,8 +294,21 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   }
 
   // Refresh longitudinal BIOLAB_HISTORY_SERIES in background from snapshot.json if available
-  const refreshSeriesPromise = backfillBiolabHistoryFromR2_160(env as any).catch(() => null);
-  if (typeof context.waitUntil === "function") context.waitUntil(refreshSeriesPromise);
+  const bgVectorAndCoachPromise = Promise.allSettled([
+    upsertSingleDailyBiolabVector170(env as any, {
+      metric_date: metricDate,
+      readiness_index: readinessIndex,
+      hrv_overnight_ms: record.hrv_overnight_ms,
+      hrv_status: record.hrv_status,
+      rhr_bpm: record.rhr_bpm,
+      recovery_sleep_score: record.recovery_sleep_score,
+      training_load_acwr: record.training_load_acwr,
+      sleep_h: summaryMeta.sleep_hours ?? null,
+    }),
+    backfillBiolabHistoryFromR2_160(env as any),
+    composeHolisticProactiveCoach170(env as any, "auto", false),
+  ]);
+  if (typeof context.waitUntil === "function") context.waitUntil(bgVectorAndCoachPromise);
 
   const govSample = computeBioInterruptionScore({
     urgency: readinessIndex < 55 || acwr > 1.35 ? 88 : 74,
@@ -337,7 +350,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   return new Response(
     JSON.stringify({
       ok: true,
-      version: "1.6.0",
+      version: "1.7.0",
       auth_mode: data.authMode,
       biolab: upserted[0] ?? record,
       history_upserted: historyUpsertedCount,

@@ -1,4 +1,5 @@
 import {
+  captureEpisodicConversation170,
   readBodyAndPromptUniversal142,
   recordWorkingTurnKv150,
   runChatTurn150,
@@ -14,7 +15,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   if (!prompt) {
     return Response.json(
-      { ok: false, error: "EMPTY_PROMPT", version: "1.6.1", received_keys: Object.keys(body || {}) },
+      { ok: false, error: "EMPTY_PROMPT", version: "1.7.0", received_keys: Object.keys(body || {}) },
       { status: 400 }
     );
   }
@@ -51,13 +52,14 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const bgTasks = Promise.allSettled([
     memPromise,
     !out.zero_pii_firewall ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve(),
+    surf !== "incognito_zero_pii" ? captureEpisodicConversation170(env, prompt, out.answer, out.lead_model, surf) : Promise.resolve(),
     sbInsert142(env, "system_audit_ledger", {
       trace_id: traceId,
       lead_model: out.lead_model,
       critic_model: out.routed_tier.toLowerCase(),
       event_status: "OK",
       latency_ms: out.latency_ms,
-      summary: `[v1.6.1${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
+      summary: `[v1.7.0${memDone.saved ? " +" + memDone.opSummary.join(",") : ""}] ${out.answer.slice(0, 95)}`,
       resolved: true,
     }),
   ]);

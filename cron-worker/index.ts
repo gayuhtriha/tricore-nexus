@@ -2,7 +2,9 @@ import { computeEmbedding1024, vectorToPgString } from "../functions/lib/cogniti
 import { encryptVaultSecret, sha256Hex, timingSafeEqualStr, verifyNexusHmac } from "../functions/lib/crypto";
 import {
   backfillBiolabHistoryFromR2_160,
+  composeHolisticProactiveCoach170,
   consolidateAndValidateVault150,
+  syncSystemEntitiesAndModels161,
   hardPurgeInactiveVault161,
   purgeQaProbes160,
   runRetrievalEval161,
@@ -173,7 +175,7 @@ async function maybeRunWeeklyRetrievalEval(
   const ranIso = new Date(nowMs).toISOString();
   const nextDueIso = new Date(nowMs + WEEKLY_EVAL_INTERVAL_MS).toISOString();
 
-  const summaryLine = `Weekly Retrieval Eval v1.6.1 ($0 · ${trigger}): precision@5=${ev.precision_at_5} (${ev.hits_at_5}/${ev.total_cases}), p50=${ev.p50_ms}ms, p95=${ev.p95_ms}ms [${healthy ? "HEALTHY" : "BELOW_THRESHOLD"}]`;
+  const summaryLine = `Weekly Retrieval Eval v1.7.0 ($0 · ${trigger}): precision@5=${ev.precision_at_5} (${ev.hits_at_5}/${ev.total_cases}), p50=${ev.p50_ms}ms, p95=${ev.p95_ms}ms [${healthy ? "HEALTHY" : "BELOW_THRESHOLD"}]`;
 
   await logAuditLedger(env, {
     trace_id: traceId,
@@ -202,7 +204,7 @@ async function maybeRunWeeklyRetrievalEval(
   });
 
   const savedRecord = {
-    version: "1.6.1",
+    version: "1.7.0",
     trace_id: traceId,
     trigger,
     healthy,
@@ -340,7 +342,7 @@ async function buildAndPublishProactiveBriefing(
 
   const notifPayload = {
     id: `bio_brief_${Date.now()}`,
-    version: "1.6.1",
+    version: "1.7.0",
     created_at: new Date().toISOString(),
     metric_date: metricDate,
     mode,
@@ -405,7 +407,10 @@ async function dispatchBiolabSync(
         if (st.status === "sukses" && st.finishedAt) {
           const finMs = Date.parse(st.finishedAt);
           if (Number.isFinite(finMs) && Date.now() - finMs < 20 * 60_000) {
-            await buildAndPublishProactiveBriefing(env, cronSource, true).catch(() => {});
+            await Promise.allSettled([
+              buildAndPublishProactiveBriefing(env, cronSource, false),
+              composeHolisticProactiveCoach170(env as any, cronSource, true),
+            ]);
             return {
               ran_at: new Date().toISOString(),
               cron: cronSource,
@@ -447,14 +452,17 @@ async function dispatchBiolabSync(
     ? `Berhasil memicu workflow_dispatch otomatis di ${repo} (HTTP ${res.status})`
     : `Gagal memicu workflow_dispatch (HTTP ${res.status}): ${(await res.text()).slice(0, 140)}`;
 
-  await buildAndPublishProactiveBriefing(env, cronSource, cronSource === "45 0 * * *" || cronSource === "30 16 * * *").catch(() => {});
+  await Promise.allSettled([
+    buildAndPublishProactiveBriefing(env, cronSource, false),
+    composeHolisticProactiveCoach170(env as any, cronSource, true),
+  ]);
 
   try {
     await logAuditLedger(env, {
       trace_id: `biocron_${Date.now()}`,
       event_status: ok ? "OK" : "DEGRADED_FALLBACK",
       latency_ms: Date.now() - startedAt,
-      summary: `BioLab Precision Cron v1.6.1 (${cronSource}): ${detail}`,
+      summary: `BioLab Precision Cron v1.7.0 (${cronSource}): ${detail}`,
       raw_payload: {
         cron: cronSource,
         dispatched: ok,
@@ -629,13 +637,19 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
     })),
     collectExpiredR2Uploads(env),
   ]);
-  await hardPurgeInactiveVault161(env as any).catch(() => {});
+  await Promise.allSettled([
+    hardPurgeInactiveVault161(env as any),
+    syncSystemEntitiesAndModels161(env as any),
+  ]);
 
   // 6. Weekly $0 Automated Retrieval Evaluation (precision@5 & p95 latency logged to system_audit_ledger)
   const weeklyEval = await maybeRunWeeklyRetrievalEval(env, trigger, forceEval);
 
-  // 7. Refresh Proactive Briefing & Physiology Anomaly Detector
-  const briefing = await buildAndPublishProactiveBriefing(env, trigger, false);
+  // 7. Refresh Proactive Briefing & Holistic Life-Work Coach Feed
+  const [briefing] = await Promise.all([
+    buildAndPublishProactiveBriefing(env, trigger, false),
+    composeHolisticProactiveCoach170(env as any, trigger, false).catch(() => null),
+  ]);
 
   // 8. Dead-Letter Queue (QUEUED_DLQ) Retry Processor
   const dlqItems = await sbSelect<{
@@ -690,7 +704,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
     trace_id: `cron_${Date.now()}`,
     event_status: "OK",
     latency_ms: Date.now() - startedAt,
-    summary: `Cron v1.6.1 (${trigger}): summary_kept=${summaryPreserved}, eval_exec=${weeklyEval.executed} (p@5=${weeklyEval.precision_at_5}, p95=${weeklyEval.p95_ms}ms), qa_purged=${qaPurge.total_purged}, r2_gc=${r2Deleted}`,
+    summary: `Cron v1.7.0 (${trigger}): summary_kept=${summaryPreserved}, eval_exec=${weeklyEval.executed} (p@5=${weeklyEval.precision_at_5}, p95=${weeklyEval.p95_ms}ms), qa_purged=${qaPurge.total_purged}, r2_gc=${r2Deleted}`,
     raw_payload: {
       trigger,
       keys_encrypted: keysEncrypted,
@@ -709,7 +723,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
 
   return {
     ran_at: new Date().toISOString(),
-    version: "1.6.1",
+    version: "1.7.0",
     trigger,
     supabase_heartbeat: true,
     keys_encrypted: keysEncrypted,
@@ -772,7 +786,7 @@ export default {
         JSON.stringify({
           ok: true,
           worker: "tricore-nexus-cron",
-          version: "1.6.1",
+          version: "1.7.0",
           schedules: ["0 20 */3 * *", "45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"],
           weekly_retrieval_eval_enabled: true,
           weekly_retrieval_eval_cost_usd: 0,
@@ -797,7 +811,7 @@ export default {
         });
       }
       const freshEval = await maybeRunWeeklyRetrievalEval(env, "on_demand_get", true);
-      return Response.json({ ok: true, version: "1.6.1", ...freshEval });
+      return Response.json({ ok: true, version: "1.7.0", ...freshEval });
     }
 
     if (request.method === "GET" && url.pathname === "/briefing") {
@@ -815,7 +829,7 @@ export default {
         });
       }
       const fresh = await buildAndPublishProactiveBriefing(env, "on_demand_briefing", false);
-      return Response.json({ ok: true, version: "1.6.1", ...fresh });
+      return Response.json({ ok: true, version: "1.7.0", ...fresh });
     }
 
     if (request.method === "POST" && url.pathname === "/dispatch-biolab") {
@@ -827,7 +841,7 @@ export default {
         });
       }
       const result = await dispatchBiolabSync(env, "manual_precision_probe", true);
-      return new Response(JSON.stringify({ ok: result.dispatched, version: "1.6.1", result }), {
+      return new Response(JSON.stringify({ ok: result.dispatched, version: "1.7.0", result }), {
         status: result.dispatched ? 200 : 502,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });
@@ -848,7 +862,7 @@ export default {
       } catch {}
 
       const result = await runMaintenanceCycle(env, forceEval ? "manual_forced_eval" : "manual_probe", forceEval);
-      return new Response(JSON.stringify({ ok: true, version: "1.6.1", result }), {
+      return new Response(JSON.stringify({ ok: true, version: "1.7.0", result }), {
         status: 200,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });

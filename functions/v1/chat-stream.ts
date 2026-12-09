@@ -1,4 +1,5 @@
 import {
+  captureEpisodicConversation170,
   readBodyAndPromptUniversal142,
   recordWorkingTurnKv150,
   runEpistemicMemoryLifecycle150,
@@ -13,7 +14,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const { body, prompt } = await readBodyAndPromptUniversal142(request, data);
 
   if (!prompt) {
-    return Response.json({ ok: false, error: "EMPTY_PROMPT", version: "1.6.1" }, { status: 400 });
+    return Response.json({ ok: false, error: "EMPTY_PROMPT", version: "1.7.0" }, { status: 400 });
   }
 
   const wantsSse =
@@ -42,7 +43,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     try {
       await emitEvent("ACK", {
         trace_id: traceId,
-        version: "1.6.1",
+        version: "1.7.0",
         surface: surf,
         preferred_model: body.preferred_model || body.model_id || "auto",
         server_ts: Date.now(),
@@ -119,13 +120,14 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       const bg = Promise.allSettled([
         memPromise,
         !out.zero_pii_firewall ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve(),
+        surf !== "incognito_zero_pii" ? captureEpisodicConversation170(env, prompt, out.answer, out.lead_model, surf) : Promise.resolve(),
         sbInsert142(env, "system_audit_ledger", {
           trace_id: traceId,
           lead_model: out.lead_model,
           critic_model: out.routed_tier.toLowerCase(),
           event_status: "OK",
           latency_ms: out.latency_ms,
-          summary: `[chat-stream v1.6.1] ${out.answer.slice(0, 95)}`,
+          summary: `[chat-stream v1.7.0] ${out.answer.slice(0, 95)}`,
           resolved: true,
         }),
       ]);

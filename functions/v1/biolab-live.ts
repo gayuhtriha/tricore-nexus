@@ -1,4 +1,5 @@
 import {
+  captureEpisodicConversation170,
   recordWorkingTurnKv150,
   runEpistemicMemoryLifecycle150,
   streamChatTurn160,
@@ -12,8 +13,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
     return Response.json({
       ok: true,
       endpoint: "/v1/biolab-live",
-      protocol: "wss-nexus-synapse-v1.6.1",
-      version: "1.6.1",
+      protocol: "wss-nexus-synapse-v1.7.0",
+      version: "1.7.0",
     });
   }
 
@@ -49,8 +50,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
   send({
     type: "SESSION_READY",
     session_id: "ws_" + Date.now(),
-    protocol: "wss-nexus-synapse-v1.6.1",
-    version: "1.6.1",
+    protocol: "wss-nexus-synapse-v1.7.0",
+    version: "1.7.0",
     direct_mode: true,
     readiness_index: liveReadiness,
     biolab_metric_date: liveMetricDate,
@@ -205,7 +206,7 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
             type: "TURN_DONE",
             turn_id: turnId,
             trace_id: traceId,
-            version: "1.6.1",
+            version: "1.7.0",
             answer: out.answer,
             tts_summary: out.tts_summary,
             visual_blocks: out.visual_blocks,
@@ -231,6 +232,7 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
           const afterCloseTasks = Promise.allSettled([
             memPromise,
             !out.zero_pii_firewall ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve(),
+            surf !== "incognito_zero_pii" ? captureEpisodicConversation170(env, q, out.answer, out.lead_model, surf) : Promise.resolve(),
           ]);
           if (typeof context.waitUntil === "function") context.waitUntil(afterCloseTasks);
           else await afterCloseTasks;
