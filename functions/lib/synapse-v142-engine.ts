@@ -1584,7 +1584,7 @@ export function computeHolisticTrendAndWorkCoach170(
   const recentTopics: string[] = [];
   for (const n of recentNotes) {
     const t = String(n?.title || "").replace(/^Memori\s+(?:Episodik|Global)[^:]*:\s*/i, "").trim();
-    if (t && !isQaProbeText160(t) && !/Fisiologi Harian/i.test(t) && recentTopics.length < 4) {
+    if (t && !t.includes("[object Object]") && !isQaProbeText160(t) && !/Fisiologi Harian/i.test(t) && recentTopics.length < 4) {
       if (!recentTopics.includes(t)) recentTopics.push(t);
     }
   }
@@ -2514,7 +2514,7 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
   const keptVecSummaries: string[] = [];
   for (const v of vectors) {
     const sum = String(v.distilled_summary || "");
-    if (/BioLab WSS/i.test(v.title || "") || /deep_layers/i.test(sum) || isQaProbeText160(v.title) || isQaProbeText160(sum)) {
+    if (/BioLab WSS|\[object Object\]/i.test(v.title || "") || /deep_layers|\[object Object\]/i.test(sum) || isQaProbeText160(v.title) || isQaProbeText160(sum)) {
       await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
       dedupVectors++;
       continue;
@@ -2795,10 +2795,15 @@ export async function captureEpisodicConversation170(
       temperature: 0.15,
     });
 
-    const rawTxt = String(distillRes?.response || distillRes?.choices?.[0]?.message?.content || "").trim();
-    const jm = rawTxt.match(/\{[\s\S]*\}/);
-    if (!jm) return { captured: false };
-    const parsed = JSON.parse(jm[0]);
+    const rawResp = distillRes?.response ?? distillRes?.choices?.[0]?.message?.content ?? "";
+    const parsed =
+      rawResp && typeof rawResp === "object"
+        ? rawResp
+        : (() => {
+            const jm = String(rawResp).trim().match(/\{[\s\S]*\}/);
+            return jm ? JSON.parse(jm[0]) : null;
+          })();
+    if (!parsed) return { captured: false };
     if (!parsed?.worth_saving || !parsed?.summary) return { captured: false };
 
     const validCats = new Set(["TECH_RESEARCH", "CODE_DEBUG", "IDEA_SPARK", "EVENT_TASK", "PERSONAL_NOTE"]);
