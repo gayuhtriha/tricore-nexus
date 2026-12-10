@@ -58,7 +58,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   try {
     body = data?.rawBody
       ? (JSON.parse(data.rawBody) as NexusStreamInput)
-      : await request.clone().json().catch(() => ({}));
+      : ((await request.clone().json().catch(() => ({}))) as NexusStreamInput);
   } catch {
     return new Response(JSON.stringify({ ok: false, error: "INVALID_JSON_BODY" }), {
       status: 400,

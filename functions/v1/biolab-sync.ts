@@ -10,6 +10,17 @@ interface BiolabSummaryMeta {
   zona?: string;
   status_label?: string;
   sleep_hours?: number;
+  sleep_start_wib?: string | null;
+  sleep_end_wib?: string | null;
+  sleep_start_local?: string | null;
+  sleep_end_local?: string | null;
+  sleep_deep_min?: number | null;
+  sleep_rem_min?: number | null;
+  sleep_light_min?: number | null;
+  sleep_awake_min?: number | null;
+  sleep_spo2_avg?: number | null;
+  sleep_hr_avg?: number | null;
+  sleep_respiration_avg?: number | null;
   body_battery_wake?: number;
   atl?: number;
   ctl?: number;
@@ -53,13 +64,21 @@ async function generateShortBioInsight(
   summary: BiolabSummaryMeta
 ): Promise<string> {
   try {
-    const prompt = `Data kesiapan harian: Readiness=${record.readiness_index}/100 (zona=${summary.zona || "-"}), HRV=${record.hrv_overnight_ms} ms (${record.hrv_status}), RHR=${record.rhr_bpm} bpm, Skor Tidur=${record.recovery_sleep_score} (${summary.sleep_hours || "-"} jam), ACWR=${record.training_load_acwr} (${summary.acwr_label || "-"}), Arah pipeline="${summary.insight_headline || ""}".
-Tulis TEPAT 1 kalimat rekomendasi kesehatan/latihan harian yang tajam, konkret, dan ramah dalam Bahasa Indonesia (maksimal 22 kata, tanpa markdown/bullet).`;
+    const sleepWin =
+      summary.sleep_start_wib && summary.sleep_end_wib
+        ? `, Jam Tidur=${summary.sleep_start_wib}–${summary.sleep_end_wib} WIB`
+        : "";
+    const sleepStg =
+      summary.sleep_deep_min != null || summary.sleep_rem_min != null
+        ? `, Deep=${summary.sleep_deep_min ?? "-"} mnt, REM=${summary.sleep_rem_min ?? "-"} mnt`
+        : "";
+    const prompt = `Data kesiapan harian: Readiness=${record.readiness_index}/100 (zona=${summary.zona || "-"}), HRV=${record.hrv_overnight_ms} ms (${record.hrv_status}), RHR=${record.rhr_bpm} bpm, Skor Tidur=${record.recovery_sleep_score} (${summary.sleep_hours || "-"} jam${sleepWin}${sleepStg}), ACWR=${record.training_load_acwr} (${summary.acwr_label || "-"}), Arah pipeline="${summary.insight_headline || ""}".
+Tulis TEPAT 1 kalimat singkat Bahasa Indonesia sehari-hari yang wajar dan membumi memakai 'kamu' (maksimal 22 kata, tanpa markdown, tanpa istilah 'jendela emas'/'korteks'/'bukan sekadar', dan ingat jam 08:00-16:00 adalah kerja kantor meja sedangkan olahraga/ngulik proyek dilakukan sore-malam).`;
     const res = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast" as any, {
       messages: [
         {
           role: "system",
-          content: "Anda gubernur fisiologis BioLab di Tri-Core Nexus. Berikan 1 kalimat ringkas berdasarkan angka nyata tanpa mengarang.",
+          content: "Kamu asisten kesehatan harian Gayuh yang bicara lugas seperti teman dekat berdasarkan angka nyata tanpa mengarang.",
         },
         { role: "user", content: prompt },
       ],
@@ -138,6 +157,21 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   const startedAt = Date.now();
   const { request, env, data } = context;
   const url = new URL(request.url);
+
+  if (url.searchParams.get("mode") === "backfill_r2") {
+    const bf = await backfillBiolabHistoryFromR2_160(env as any);
+    const coach = await composeHolisticProactiveCoach170(env as any, "auto", false).catch(() => null);
+    return new Response(
+      JSON.stringify({
+        ...bf,
+        version: "1.8.2",
+        mode: "backfill_r2",
+        coach_refreshed: Boolean(coach),
+        latency_ms: Date.now() - startedAt,
+      }),
+      { status: bf.ok ? 200 : 404, headers: { "Content-Type": "application/json; charset=utf-8" } }
+    );
+  }
 
   if (url.searchParams.get("mode") === "upload_session") {
     const ab = await request.arrayBuffer();
@@ -238,7 +272,6 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     clinical_flags: Array.isArray(body.clinical_flags) ? body.clinical_flags : [],
   };
 
-  // SRV-FEAT-03: Batch-upsert longitudinal history_batch when provided by cloud_r2_runner.py!
   let historyUpsertedCount = 0;
   if (Array.isArray(body.history_batch) && body.history_batch.length > 0) {
     const cleanBatch = body.history_batch
@@ -293,7 +326,6 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     ]);
   }
 
-  // Refresh longitudinal BIOLAB_HISTORY_SERIES in background from snapshot.json if available
   const bgVectorAndCoachPromise = Promise.allSettled([
     upsertSingleDailyBiolabVector170(env as any, {
       metric_date: metricDate,
@@ -304,6 +336,15 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
       recovery_sleep_score: record.recovery_sleep_score,
       training_load_acwr: record.training_load_acwr,
       sleep_h: summaryMeta.sleep_hours ?? null,
+      bed_wib: summaryMeta.sleep_start_wib ?? null,
+      wake_wib: summaryMeta.sleep_end_wib ?? null,
+      deep_min: summaryMeta.sleep_deep_min ?? null,
+      rem_min: summaryMeta.sleep_rem_min ?? null,
+      light_min: summaryMeta.sleep_light_min ?? null,
+      awake_min: summaryMeta.sleep_awake_min ?? null,
+      spo2_avg: summaryMeta.sleep_spo2_avg ?? null,
+      sleep_hr_avg: summaryMeta.sleep_hr_avg ?? null,
+      respirasi_tidur: summaryMeta.sleep_respiration_avg ?? null,
     }),
     backfillBiolabHistoryFromR2_160(env as any),
     composeHolisticProactiveCoach170(env as any, "auto", false),
@@ -342,7 +383,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
     trace_id: traceId,
     event_status: "OK",
     latency_ms: Date.now() - startedAt,
-    summary: `BioLab synced (${metricDate}): readiness=${readinessIndex}, HRV=${hrvStatus}, history_batch=${historyUpsertedCount}, push_sent=${pushResult.sent}`,
+    summary: `BioLab synced (${metricDate}): readiness=${readinessIndex}, HRV=${hrvStatus}, sleep=${summaryMeta.sleep_start_wib || "-"}..${summaryMeta.sleep_end_wib || "-"} WIB, history_batch=${historyUpsertedCount}`,
     raw_payload: { ...record, history_upserted: historyUpsertedCount, ai_recommendation: aiInsight },
     resolved: true,
   });
@@ -350,7 +391,7 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
   return new Response(
     JSON.stringify({
       ok: true,
-      version: "1.7.0",
+      version: "1.8.2",
       auth_mode: data.authMode,
       biolab: upserted[0] ?? record,
       history_upserted: historyUpsertedCount,

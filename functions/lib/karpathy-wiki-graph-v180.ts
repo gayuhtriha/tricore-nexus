@@ -370,7 +370,7 @@ export async function buildKarpathyWikiGraph180(
     if (!includeQaProbes && isQaProbeText160(raw)) continue;
     const meta = parseHabitMeta150(raw);
     if (!meta.cleanFact) continue;
-    const mapped = mapHabitTopicToTitle(meta.topicKey, h.domain_scope, meta.cleanFact);
+    const mapped = mapHabitTopicToTitle(meta.topicKey || "", h.domain_scope, meta.cleanFact);
 
     const relatedHints: string[] = ["[[Ekosistem Sovereign AI dan Second Brain]]"];
     if (mapped.cluster === "PROFIL_RUTINITAS") {
@@ -401,20 +401,44 @@ export async function buildKarpathyWikiGraph180(
   if (coach || bioVecRows.length > 0) {
     const rScore = coach?.readinessToday ?? 70;
     const zona = coach?.zonaToday ?? "Kuning";
-    const avgSleep3d = coach?.avgSleep3dHours ?? 6.2;
-    const debt7d = coach?.sleepDebt7dHours ?? 5.0;
+    const avgSleep3d = coach?.avgSleep3d ?? 6.2;
+    const debt7d = coach?.sleepDebt7d ?? 5.0;
     const hrvToday = coach?.hrvToday ?? 55;
-    const hrvBase = coach?.hrvBaseline ?? 75;
+    const hrvBase = coach?.hrvMedian ?? 75;
     const focusWin = coach?.focusWindowRecommendation ?? "08.00–11.00 WIB";
+
+    let stParsed: any = null;
+    let hsParsed: any = null;
+    try { stParsed = kvState ? JSON.parse(kvState) : null; } catch {}
+    try { hsParsed = kvHist ? JSON.parse(kvHist) : null; } catch {}
+    const recentArr = Array.isArray(hsParsed?.recent_days) ? hsParsed.recent_days : [];
+    const latestWithWin = [...recentArr].reverse().find((x: any) => x?.bedWib && x?.wakeWib) || null;
+    const latestBed = stParsed?.summary?.sleep_start_wib || latestWithWin?.bedWib || null;
+    const latestWake = stParsed?.summary?.sleep_end_wib || latestWithWin?.wakeWib || null;
+    const latestDeep = stParsed?.summary?.sleep_deep_min ?? latestWithWin?.deepMin ?? null;
+    const latestRem = stParsed?.summary?.sleep_rem_min ?? latestWithWin?.remMin ?? null;
+    const medBed = hsParsed?.median_bed_wib || null;
+    const medWake = hsParsed?.median_wake_wib || null;
+    const sirkMod = hsParsed?.snapshot_modules?.keteraturan_sirkadian || null;
+    const vo2Latest = hsParsed?.science_master_inline?.vo2max || null;
 
     const bioMd = [
       "# Tren Fisiologi dan Pemulihan Tidur",
       "",
       "## Ringkasan Biometrik & Kesiapan Kognitif Terkini",
       `- **Indeks Kesiapan Hari Ini (${wibDate})**: **${rScore}/100** (Zona ${zona}) · Status: *${coach?.trendBadge || "Pemantauan Aktif"}*`,
-      `- **HRV Malam vs Baseline Pribadi**: **${hrvToday} ms** dibanding median pribadi **${hrvBase} ms**`,
+      `- **HRV Malam vs Baseline Pribadi**: **${hrvToday} ms** dibanding median pribadi **${hrvBase} ms**${vo2Latest ? ` · **VO2 Max FR965**: **${vo2Latest} ml/kg/mnt**` : ""}`,
       `- **Rata-rata Tidur 3 Hari & Utang Tidur 7 Hari**: **${avgSleep3d} jam/malam** (akumulasi utang tidur **${debt7d} jam**)`,
-      `- **Rekam Vektor Harian Terindeks**: **${bioVecRows.length} hari** riwayat biometrik tersimpan di brankas vektor`,
+      ...(latestBed && latestWake
+        ? [`- **Jendela Tidur & Tahapan Malam Terakhir**: Mulai **${latestBed} WIB** → Bangun **${latestWake} WIB**${latestDeep != null || latestRem != null ? ` (Deep **${latestDeep ?? "-"} mnt**, REM **${latestRem ?? "-"} mnt**)` : ""}`]
+        : []),
+      ...(medBed && medWake
+        ? [`- **Kebiasaan Jam Tidur Longitudinal**: Median tidur **${medBed} WIB** → bangun **${medWake} WIB**${hsParsed?.median_deep_min != null ? ` · Median Deep **${hsParsed.median_deep_min} mnt**, REM **${hsParsed.median_rem_min ?? "-"} mnt**` : ""}`]
+        : []),
+      ...(sirkMod?.sri_14h != null
+        ? [`- **Keteraturan Sirkadian (FP-01)**: SRI 14H **${sirkMod.sri_14h}**, titik tengah tidur **${sirkMod.midpoint_median_wib || "-"} WIB**, social jetlag **${sirkMod.social_jetlag_menit ?? "-"} menit**`]
+        : []),
+      `- **Rekam Vektor Harian Terindeks**: **${bioVecRows.length} hari** riwayat biometrik tersimpan di brankas vektor, tertaut ke [[Arsitektur Tidur dan Tebing Sirkadian]], [[Profil Performa Atletik dan Biomekanika FR965]], dan [[Pola Korelasi Fisiologi Terbukti]]`,
       "",
       "## Korelasi terhadap Strategi Kerja",
       `- Jendela kerja kognitif berat (*deep architecture & coding*) diprioritaskan pada **${focusWin}** mengikuti [[Jadwal Kerja dan Jendela Fokus Pagi]].`,
@@ -439,6 +463,7 @@ export async function buildKarpathyWikiGraph180(
     if (!includeQaProbes && (isQaProbeText160(rawTitle) || isQaProbeText160(rawSum))) continue;
     // Skip duplicate raw habit mirrors if canonical habit node already covers the exact topic_key
     if (v.structured_data?.global_sovereign_memory && !v.structured_data?.wiki_page) continue;
+    if (v.structured_data?.memory_taxonomy === "BIOLAB_SPORT_BIOMECHANICS" && !v.structured_data?.wiki_page) continue;
 
     const sd = v.structured_data || {};
     const cleanTitle = sanitizeObsidianTitle(sd.wiki_title || rawTitle);
@@ -731,7 +756,7 @@ export async function buildKarpathyWikiGraph180(
 
   return {
     ok: true,
-    version: "1.8.0",
+    version: "1.8.2",
     generated_at: nowIso,
     stats: {
       total_nodes: drafts.length,
@@ -808,7 +833,7 @@ export async function compileOrSaveWikiPage180(
       topic_key: `wiki_${slug.replace(/-/g, "_")}`,
       topic_slug: slug,
       wib_date: wibDate,
-      version: "1.8.0",
+      version: "1.8.2",
     };
 
     if (params.vault_id) {
@@ -851,10 +876,10 @@ export async function compileOrSaveWikiPage180(
   const existingTitles = existingGraph.nodes.map((n) => n.title).slice(0, 28);
 
   const sysPrompt =
-    "Kamu adalah Kompilator Karpathy LLM Wiki berbahasa Indonesia untuk Second Brain pribadi Gayuh. " +
-    "Tugasmu adalah menyusun 1 halaman ensiklopedia Markdown yang tajam, padat, terstruktur, dan saling terhubung ke halaman lain menggunakan sintaks [[Judul Halaman]]. " +
+    "Kamu penyusun catatan Second Brain (Karpathy Wiki) berbahasa Indonesia alami untuk brankas ilmu pribadi Gayuh. " +
+    "Tulis 1 halaman Markdown yang jernih, langsung pada daging ilmunya, memakai subjudul yang luwes sesuai topiknya (jangan kaku seperti makalah template, hindari klise 'Bukan sekadar X melainkan Y' atau 'Penting untuk dicatat'), dan selipkan minimal 2 tautan [[Judul Halaman]] secara alami di dalam kalimat. " +
     "Kembalikan HANYA 1 objek JSON valid tanpa teks pengantar:\n" +
-    '{"title":"Judul Bersih <=65 Karakter","cluster":"ILMU_TEKNIS|PROYEK_ARSITEKTUR|PROFIL_RUTINITAS|FISIOLOGI_KESEHATAN|IDE_STRATEGI","tags":["tag1","tag2","tag3"],"summary":"Intisari 1-2 kalimat padat","markdown":"# Judul\\n\\n## Intisari Konsep\\n...\\n\\n## Mekanisme & Poin Kunci\\n- ...\\n\\n## Aplikasi & Korelasi Praktis\\n... menyertakan minimal 2 tautan [[Judul Halaman]] yang relevan"}\n' +
+    '{"title":"Judul Bersih <=65 Karakter","cluster":"ILMU_TEKNIS|PROYEK_ARSITEKTUR|PROFIL_RUTINITAS|FISIOLOGI_KESEHATAN|IDE_STRATEGI","tags":["tag1","tag2","tag3"],"summary":"1-2 kalimat ringkas bahasa manusia sehari-hari","markdown":"# Judul\\n\\n...isi catatan..."}\n' +
     "DILARANG menyebut merek smartphone.";
 
   const userPrompt =

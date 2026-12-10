@@ -1,4 +1,11 @@
 import {
+  HUMANIZER_ID_PROMPT_SPEC_182,
+  composeRealisticIndonesianBrief182,
+  humanizeIndonesianProse182,
+  toSpokenIndonesianTts182,
+} from "./humanizer-id-v182";
+import { ingestClassifiedBiolabEcosystem182, renderFullScienceSupplement182, type ClassifiedBiolabIngestSummary182 } from "./biolab-classified-memory-v182";
+import {
   SYSTEM_SELF_MANIFEST_V161,
   formatCurrentWibContext161,
   isSystemArchitectureSelfQuery161,
@@ -384,7 +391,8 @@ export const UNIVERSAL_VECTOR_MEMORY_CONTRACT_V150 = `## KONSTITUSI INTI: LLM-AG
    - 0% label "*(Di luar pustaka proyek.)*" dan 0% kebocoran blok JSON internal (\`\`\`deep_layers, \`\`\`logger, \`\`\`memory_op, \`\`\`telemetry).
 6. PROTOKOL ANALISIS MULTIMODAL (GAMBAR & DOKUMEN PDF DARI R2):
    - Bila giliran ini menyertakan gambar (foto hasil Lab MCU, tangkapan layar kode/arsitektur, struk/invoice, atau grafik latihan) atau ekstraksi teks dokumen PDF dari brankas R2, baca setiap angka, satuan, rentang rujukan, tanggal pemeriksaan, dan penanda abnormal secara teliti sebelum menyusun rekomendasi.
-   - Untuk dokumen hasil pemeriksaan medis/MCU, bedakan dengan tegas antara nilai yang berada dalam rentang rujukan laboratorium, nilai batas atas/bawah (borderline), dan nilai di luar rujukan, lalu hubungkan secara objektif dengan tren fisiologis harian tanpa menggantikan diagnosis dokter klinis.`;
+   - Untuk dokumen hasil pemeriksaan medis/MCU, bedakan dengan tegas antara nilai yang berada dalam rentang rujukan laboratorium, nilai batas atas/bawah (borderline), dan nilai di luar rujukan, lalu hubungkan secara objektif dengan tren fisiologis harian tanpa menggantikan diagnosis dokter klinis.
+${HUMANIZER_ID_PROMPT_SPEC_182}`;
 
 const EXPLORATORY_DOMAIN_REFERENCE_V160 = `## KERANGKA KERJA MULTI-DISIPLIN NEXUS SYNAPSE (ARSITEKTUR, DATA, KEUANGAN & KREATIF)
 - REKAYASA PERANGKAT LUNAK & ARSITEKTUR CLOUD: Utamakan solusi modular berbiaya operasional rendah (Cloudflare Pages/Workers, R2, KV, Supabase Postgres + pgvector RLS ketat, GitHub Actions, Kotlin Jetpack Compose Android, React/TypeScript, dan Python). Saat menulis atau meninjau kode, pastikan keamanan autentikasi (HMAC-SHA256 timing-safe, validasi skema input, pencegahan SQL/prompt injection), penanganan kegagalan jaringan (idempotency, retry eksponensial, optimistic concurrency ETag), serta efisiensi memori runtime edge.
@@ -439,7 +447,7 @@ export function cleanOutput142(raw: string, allowCode: boolean): string {
     .replace(OUTSIDE_LIB_SCRUB_RE, "")
     .replace(/`{3,}(?:deep_layers|logger|memory_op|vault_ops|internal_json|telemetry)[\s\S]*?(?:`{3,}|$)/gi, "");
   t = t.replace(/`{3,}json\s*\{[\s\S]*?(?:"operations"\s*:\s*\[|"phase"\s*:\s*"FINAL_CARD"|"deep_layers"\s*:\s*\[)[\s\S]*?(?:`{3,}|$)/gi, "");
-  return t
+  const tCleaned = t
     .replace(/^(?:halo!?\s*)?saya adalah 3-cortex(?:\s+private\s+health\s+assistant)?[^.\n]*\.?\s*/i, "")
     .replace(/,?\s*diintegrasikan dengan perangkat[^.\n]*\.?/gi, "")
     .replace(/\buntuk\s+(?:percakapan|obrolan|sesi|chat)\s+ini(?:\s+saja)?/gi, "ke Memori Vektor Globalmu")
@@ -447,6 +455,7 @@ export function cleanOutput142(raw: string, allowCode: boolean): string {
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  return humanizeIndonesianProse182(tCleaned, allowCode);
 }
 
 export function userAskedCode142(prompt: string): boolean {
@@ -764,6 +773,164 @@ export function formatIndonesianDateLabel170(isoDate: string): { weekday: string
   return { weekday, fullDate: `${weekday}, ${d} ${monthName} ${y}`, workContext, dayOfWeekIdx: dow };
 }
 
+export function formatWibClockFromIso181(isoOrClock: unknown): string | null {
+  if (!isoOrClock || typeof isoOrClock !== "string") return null;
+  const s = isoOrClock.trim();
+  if (!s || s === "-") return null;
+  if (/^\d{2}:\d{2}$/.test(s)) return s;
+  const mLocal = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?\+07:00$/i.exec(s);
+  if (mLocal) return mLocal[2]!;
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) return null;
+  const wib = new Date(ms + 7 * 3600_000);
+  const hh = String(wib.getUTCHours()).padStart(2, "0");
+  const mm = String(wib.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function bedClockToEveningAxisMin181(hhmm: string | null | undefined): number | null {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
+  const [h, m] = hhmm.split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  return ((h! * 60 + m!) - 18 * 60 + 1440) % 1440;
+}
+
+function axisMinToClock181(axisMin: number | null, anchorHour = 18): string | null {
+  if (axisMin == null || !Number.isFinite(axisMin)) return null;
+  const total = ((Math.round(axisMin) + anchorHour * 60) % 1440 + 1440) % 1440;
+  const hh = String(Math.floor(total / 60)).padStart(2, "0");
+  const mm = String(total % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+export function parseClinicalFlagsMeta181(flags: unknown): {
+  sleep_h: number | null;
+  bed_wib: string | null;
+  wake_wib: string | null;
+  deep_min: number | null;
+  rem_min: number | null;
+  light_min: number | null;
+  awake_min: number | null;
+  spo2_avg: number | null;
+  lowest_spo2: number | null;
+  sleep_hr_avg: number | null;
+  respirasi_tidur: number | null;
+  respirasi_bangun: number | null;
+  restless_moments: number | null;
+  bb_charged: number | null;
+  bb_drained: number | null;
+  floors: number | null;
+  calories_active: number | null;
+  intensity_min: number | null;
+  steps: number | null;
+  stress: number | null;
+  sport: string | null;
+  event: string | null;
+} {
+  const out = {
+    sleep_h: null as number | null,
+    bed_wib: null as string | null,
+    wake_wib: null as string | null,
+    deep_min: null as number | null,
+    rem_min: null as number | null,
+    light_min: null as number | null,
+    awake_min: null as number | null,
+    spo2_avg: null as number | null,
+    lowest_spo2: null as number | null,
+    sleep_hr_avg: null as number | null,
+    respirasi_tidur: null as number | null,
+    respirasi_bangun: null as number | null,
+    restless_moments: null as number | null,
+    bb_charged: null as number | null,
+    bb_drained: null as number | null,
+    floors: null as number | null,
+    calories_active: null as number | null,
+    intensity_min: null as number | null,
+    steps: null as number | null,
+    stress: null as number | null,
+    sport: null as string | null,
+    event: null as string | null,
+  };
+  if (!Array.isArray(flags)) return out;
+  for (const raw of flags) {
+    const f = String(raw || "").trim();
+    const idx = f.indexOf(":");
+    if (idx <= 0) continue;
+    const k = f.slice(0, idx);
+    const v = f.slice(idx + 1).trim();
+    if (!v) continue;
+    const num = Number(v);
+    const hasNum = Number.isFinite(num);
+    if (k === "sleep_h" && hasNum) out.sleep_h = num;
+    else if (k === "bed_wib") out.bed_wib = formatWibClockFromIso181(v) || out.bed_wib;
+    else if (k === "wake_wib") out.wake_wib = formatWibClockFromIso181(v) || out.wake_wib;
+    else if (k === "deep_m" && hasNum) out.deep_min = Math.round(num);
+    else if (k === "rem_m" && hasNum) out.rem_min = Math.round(num);
+    else if (k === "light_m" && hasNum) out.light_min = Math.round(num);
+    else if (k === "awake_m" && hasNum) out.awake_min = Math.round(num);
+    else if (k === "spo2" && hasNum) out.spo2_avg = num;
+    else if (k === "spo2_min" && hasNum) out.lowest_spo2 = num;
+    else if (k === "slp_hr" && hasNum) out.sleep_hr_avg = num;
+    else if (k === "resp" && hasNum) out.respirasi_tidur = num;
+    else if (k === "resp_wake" && hasNum) out.respirasi_bangun = num;
+    else if (k === "restless" && hasNum) out.restless_moments = Math.round(num);
+    else if (k === "bb_chg" && hasNum) out.bb_charged = Math.round(num);
+    else if (k === "bb_drn" && hasNum) out.bb_drained = Math.round(num);
+    else if (k === "floors" && hasNum) out.floors = num;
+    else if (k === "cal_act" && hasNum) out.calories_active = Math.round(num);
+    else if (k === "int_min" && hasNum) out.intensity_min = Math.round(num);
+    else if (k === "steps" && hasNum) out.steps = Math.round(num);
+    else if (k === "stress" && hasNum) out.stress = num;
+    else if (k === "sport" && v !== "-") out.sport = v;
+    else if (k === "event" && v !== "-") out.event = v;
+  }
+  return out;
+}
+
+function formatSleepDetailInline181(opts: {
+  sleepH?: number | null;
+  sleepScore?: number | null;
+  bedWib?: string | null;
+  wakeWib?: string | null;
+  deepMin?: number | null;
+  remMin?: number | null;
+  lightMin?: number | null;
+  awakeMin?: number | null;
+  spo2Avg?: number | null;
+  lowestSpo2?: number | null;
+  sleepHrAvg?: number | null;
+  respirasiTidur?: number | null;
+  restlessMoments?: number | null;
+  compact?: boolean;
+}): string {
+  const {
+    sleepH, sleepScore, bedWib, wakeWib, deepMin, remMin, lightMin, awakeMin,
+    spo2Avg, lowestSpo2, sleepHrAvg, respirasiTidur, restlessMoments, compact,
+  } = opts;
+  if (sleepH == null && sleepScore == null && !bedWib && !wakeWib) return "";
+  const inner: string[] = [];
+  if (bedWib && wakeWib) inner.push(`mulai ${bedWib} → bangun ${wakeWib} WIB`);
+  else if (bedWib) inner.push(`mulai ${bedWib} WIB`);
+  else if (wakeWib) inner.push(`bangun ${wakeWib} WIB`);
+  if (sleepScore != null) inner.push(`Skor ${sleepScore}`);
+  const stg: string[] = [];
+  if (deepMin != null) stg.push(`Deep ${deepMin} mnt`);
+  if (remMin != null) stg.push(`REM ${remMin} mnt`);
+  if (lightMin != null) stg.push(`Light ${lightMin} mnt`);
+  if (awakeMin != null) stg.push(`Terjaga ${awakeMin} mnt`);
+  if (stg.length > 0) inner.push(stg.join(", "));
+  if (!compact) {
+    const bio: string[] = [];
+    if (sleepHrAvg != null) bio.push(`HR tidur ${sleepHrAvg} bpm`);
+    if (spo2Avg != null) bio.push(`SpO2 ${spo2Avg}%${lowestSpo2 != null ? ` [min ${lowestSpo2}%]` : ""}`);
+    if (respirasiTidur != null) bio.push(`Napas tidur ${respirasiTidur}/mnt`);
+    if (restlessMoments != null) bio.push(`Gelisah ${restlessMoments}x`);
+    if (bio.length > 0) inner.push(bio.join(", "));
+  }
+  const lead = sleepH != null && sleepH > 0 ? `Tidur ${Math.round(sleepH * 10) / 10} jam` : "Tidur";
+  return inner.length > 0 ? `${lead} (${inner.join(" · ")})` : lead;
+}
+
 export function buildDailyHealthVectorNarrative170(row: {
   metric_date: string;
   readiness_index: number;
@@ -773,6 +940,26 @@ export function buildDailyHealthVectorNarrative170(row: {
   recovery_sleep_score: number | null;
   training_load_acwr?: number | null;
   sleep_h?: number | null;
+  bed_wib?: string | null;
+  wake_wib?: string | null;
+  deep_min?: number | null;
+  rem_min?: number | null;
+  light_min?: number | null;
+  awake_min?: number | null;
+  spo2_avg?: number | null;
+  lowest_spo2?: number | null;
+  sleep_hr_avg?: number | null;
+  respirasi_tidur?: number | null;
+  respirasi_bangun?: number | null;
+  restless_moments?: number | null;
+  bb_max?: number | null;
+  bb_min?: number | null;
+  bb_charged?: number | null;
+  bb_drained?: number | null;
+  floors?: number | null;
+  calories_total?: number | null;
+  calories_active?: number | null;
+  intensity_min?: number | null;
   stress?: number | null;
   steps?: number | null;
   sport?: string | null;
@@ -785,6 +972,13 @@ export function buildDailyHealthVectorNarrative170(row: {
   const zona = rdy < 45 ? "Zona Kuning-Bawah (Kurang Fit)" : rdy < 62 ? "Zona Kuning (Pemulihan Terbatas)" : "Zona Hijau (Fit & Siap Fokus)";
   const tags: string[] = [];
   if (row.sleep_h != null && row.sleep_h < 5.0) tags.push("tebing tidur di bawah 5 jam (utang tidur)");
+  if (row.bed_wib) {
+    const bedAxis = bedClockToEveningAxisMin181(row.bed_wib);
+    if (bedAxis != null && bedAxis >= 360) tags.push(`tidur larut lewat tengah malam (${row.bed_wib} WIB)`);
+  }
+  if (row.deep_min != null && row.sleep_h != null && row.sleep_h >= 2.0 && row.deep_min < 45) {
+    tags.push(`deep sleep rendah (${row.deep_min} menit)`);
+  }
   if (rdy < 55) tags.push("kondisi kurang fit / kesiapan rendah");
   if (rdy >= 72) tags.push("kondisi bugar prima untuk deep work");
   if (row.hrv_status && row.hrv_status !== "BALANCED") tags.push(`HRV ${row.hrv_status}`);
@@ -796,14 +990,44 @@ export function buildDailyHealthVectorNarrative170(row: {
       ? "Rekomendasi korelasi kerja & belajar: utamakan 1 blok pekerjaan fokus kritis di pagi hari (08:00–11:00 WIB), geser tugas rutin/review ke siang-sore, patuhi batas kopi sirkadian, dan hindari lembur malam."
       : "Rekomendasi korelasi kerja & belajar: kapasitas kognitif mendukung deep work arsitektur berat, eksperimen teknis, dan sesi diskusi belajar mendalam.";
 
+  const sleepLine = formatSleepDetailInline181({
+    sleepH: row.sleep_h ?? null,
+    sleepScore: row.recovery_sleep_score,
+    bedWib: row.bed_wib ?? null,
+    wakeWib: row.wake_wib ?? null,
+    deepMin: row.deep_min ?? null,
+    remMin: row.rem_min ?? null,
+    lightMin: row.light_min ?? null,
+    awakeMin: row.awake_min ?? null,
+    spo2Avg: row.spo2_avg ?? null,
+    lowestSpo2: row.lowest_spo2 ?? null,
+    sleepHrAvg: row.sleep_hr_avg ?? null,
+    respirasiTidur: row.respirasi_tidur ?? null,
+    restlessMoments: row.restless_moments ?? null,
+    compact: false,
+  });
+
+  const bbBits: string[] = [];
+  if (row.bb_max != null || row.bb_min != null) bbBits.push(`maks ${row.bb_max ?? "-"}/min ${row.bb_min ?? "-"}`);
+  if (row.bb_charged != null || row.bb_drained != null) bbBits.push(`+${row.bb_charged ?? "-"} terisi / -${row.bb_drained ?? "-"} terkuras`);
+  const bbLine = bbBits.length > 0 ? `Body Battery (${bbBits.join(", ")})` : "";
+
+  const actBits: string[] = [];
+  if (row.steps != null) actBits.push(`Langkah ${row.steps}`);
+  if (row.floors != null) actBits.push(`Lantai ${row.floors}`);
+  if (row.calories_total != null || row.calories_active != null) actBits.push(`Kalori ${row.calories_total ?? "-"} kkal (aktif ${row.calories_active ?? "-"})`);
+  if (row.intensity_min != null) actBits.push(`Menit Intensitas ${row.intensity_min} mnt`);
+  if (row.respirasi_bangun != null) actBits.push(`Napas bangun ${row.respirasi_bangun}/mnt`);
+
   const title = `Memori Fisiologi Harian Gayuh Health: ${fullDate} (${row.metric_date} · Kesiapan ${rdy}/100)`;
   const parts = [
     `${fullDate} (${row.metric_date} · ${workContext}): Kesiapan ${rdy}/100 (${zona})`,
     row.hrv_overnight_ms != null ? `HRV malam ${row.hrv_overnight_ms} ms (${row.hrv_status || "BALANCED"})` : "",
     row.rhr_bpm != null ? `RHR ${row.rhr_bpm} bpm` : "",
-    row.sleep_h != null ? `Tidur ${row.sleep_h} jam${row.recovery_sleep_score != null ? ` (skor ${row.recovery_sleep_score})` : ""}` : row.recovery_sleep_score != null ? `Skor tidur ${row.recovery_sleep_score}` : "",
+    sleepLine,
+    bbLine,
     row.stress != null ? `Stres harian ${row.stress}` : "",
-    row.steps != null ? `Langkah ${row.steps}` : "",
+    actBits.join(" · "),
     row.sport && row.sport !== "-" ? `Aktivitas olahraga: ${row.sport}` : "",
     tags.length > 0 ? `Penanda korelasi: ${tags.join(", ")}` : "",
   ].filter(Boolean);
@@ -813,6 +1037,7 @@ export function buildDailyHealthVectorNarrative170(row: {
     title: title.slice(0, 138),
     summary,
     structured: {
+      memory_taxonomy: "BIOLAB_DAILY_CHRONOLOGY",
       metric_date: row.metric_date,
       weekday,
       readiness_index: rdy,
@@ -820,10 +1045,31 @@ export function buildDailyHealthVectorNarrative170(row: {
       rhr_bpm: row.rhr_bpm,
       sleep_h: row.sleep_h ?? null,
       sleep_score: row.recovery_sleep_score,
+      bed_wib: row.bed_wib ?? null,
+      wake_wib: row.wake_wib ?? null,
+      deep_min: row.deep_min ?? null,
+      rem_min: row.rem_min ?? null,
+      light_min: row.light_min ?? null,
+      awake_min: row.awake_min ?? null,
+      spo2_avg: row.spo2_avg ?? null,
+      lowest_spo2: row.lowest_spo2 ?? null,
+      sleep_hr_avg: row.sleep_hr_avg ?? null,
+      respirasi_tidur: row.respirasi_tidur ?? null,
+      respirasi_bangun: row.respirasi_bangun ?? null,
+      restless_moments: row.restless_moments ?? null,
+      bb_max: row.bb_max ?? null,
+      bb_min: row.bb_min ?? null,
+      bb_charged: row.bb_charged ?? null,
+      bb_drained: row.bb_drained ?? null,
+      steps: row.steps ?? null,
+      floors: row.floors ?? null,
+      calories_total: row.calories_total ?? null,
+      calories_active: row.calories_active ?? null,
+      intensity_min: row.intensity_min ?? null,
       sport: row.sport ?? null,
       tags,
       daily_biolab_vector: true,
-      version: "1.8.0",
+      version: "1.8.2",
     },
   };
 }
@@ -854,6 +1100,15 @@ export async function upsertSingleDailyBiolabVector170(
     recovery_sleep_score: number | null;
     training_load_acwr?: number | null;
     sleep_h?: number | null;
+    bed_wib?: string | null;
+    wake_wib?: string | null;
+    deep_min?: number | null;
+    rem_min?: number | null;
+    light_min?: number | null;
+    awake_min?: number | null;
+    spo2_avg?: number | null;
+    sleep_hr_avg?: number | null;
+    respirasi_tidur?: number | null;
     stress?: number | null;
     steps?: number | null;
     sport?: string | null;
@@ -864,7 +1119,7 @@ export async function upsertSingleDailyBiolabVector170(
     const vecStr = await embed1024Str150(env, `${nar.title}. ${nar.summary}`);
     if (!vecStr) return false;
     const traceId = `biovec_${row.metric_date}`;
-    const cHash = await sha256Hex142(`BIOVEC170:${row.metric_date}`);
+    const cHash = await sha256Hex142(`BIOVEC182:${row.metric_date}`);
     await sbInsert142(
       env,
       "vault_items",
@@ -877,7 +1132,7 @@ export async function upsertSingleDailyBiolabVector170(
         distilled_summary: nar.summary,
         structured_data: nar.structured,
         deliverable_manifest: [],
-        r2_source_key: null,
+        r2_source_key: "biolab/state/sleep_chronology.json",
         content_hash: cHash,
         is_active: true,
         embedding_version: "bge-m3-v1",
@@ -910,12 +1165,18 @@ export function extractSnapshotModulesDigest161(snap: Record<string, any>): Reco
     generated_for_date: snap?.generatedForDate || kes?.tanggal || null,
     pelatih_tidur: {
       jam_tidur_target_pelatih: tid?.jamTidurTarget || null,
+      jam_tidur_bertahap: tid?.jamTidurBertahap || null,
       jam_bangun_rencana: tid?.jamBangunRencana || null,
       kebutuhan_malam_ini_jam: tid?.kebutuhanMalamIni?.totalJam ?? null,
       utang_7hari_jam: tid?.utang7Hari?.jam ?? null,
       hr_nadir_bpm: tid?.hrNadir?.bpm ?? null,
       hr_nadir_jam: tid?.hrNadir?.jam ?? null,
       recharge_charged_poin: tid?.rechargeRate?.chargedPoin ?? null,
+      konsistensi_skor: tid?.konsistensi?.skor ?? null,
+      sd_mulai_menit: tid?.konsistensi?.sdMulaiMenit ?? null,
+      sd_bangun_menit: tid?.konsistensi?.sdBangunMenit ?? null,
+      midpoint_wib: tid?.midpoint?.jam || null,
+      midpoint_simpangan_menit: tid?.midpoint?.simpanganMenit ?? null,
     },
     kartu_harian: {
       target_tidur_kartu_sore: kartu?.sore?.targetTidurJam || null,
@@ -971,8 +1232,13 @@ export function extractSnapshotModulesDigest161(snap: Record<string, any>): Reco
     },
     keteraturan_sirkadian: {
       status: sirk?.status || null,
-      hari_terkumpul: sirk?.terkumpul ?? null,
-      syarat_minimum: sirk?.syaratMinimum ?? null,
+      hari_terkumpul: sirk?.terkumpul ?? sirk?.data?.jumlahHari28 ?? null,
+      syarat_minimum: sirk?.syaratMinimum ?? 14,
+      ringkasan: sirk?.ringkasan1Baris || null,
+      sri_14h: sirk?.data?.sri14Hari ?? null,
+      sri_28h: sirk?.data?.sri28Hari ?? null,
+      midpoint_median_wib: sirk?.data?.titikTengahTidurTeks || null,
+      social_jetlag_menit: sirk?.data?.socialJetlagMenit ?? null,
     },
     pola_wawasan_fdr_total: polaList.length,
     pola_wawasan_fdr_top5: polaList.slice(0, 5).map((pw: any) => ({
@@ -997,13 +1263,22 @@ export function distillBio150(
   try {
     const st = stateRaw ? JSON.parse(stateRaw) : {};
     const sum = st?.summary || {};
+    const stFlags = parseClinicalFlagsMeta181(st?.clinical_flags);
     const full = fullRaw ? JSON.parse(fullRaw) : null;
     const p = full?.result || full?.data || full || {};
+
+    let hsObj: Record<string, any> | null = null;
+    if (historySeriesRaw) {
+      try {
+        hsObj = JSON.parse(historySeriesRaw);
+      } catch {}
+    }
 
     const days = Array.isArray(p?.days)
       ? [...p.days].sort((a: any, b: any) => String(a?.date || "").localeCompare(String(b?.date || "")))
       : [];
     const lat = days.length > 0 ? days[days.length - 1] : null;
+    const agSlp = p?.atAGlance?.sleepScore || {};
 
     const kes = p?.kesiapan || p?.ringkasanHariIni?.kesiapan || {};
     const tid = p?.pelatihTidur || p?.tidur || p?.ringkasanHariIni?.tidur || {};
@@ -1011,49 +1286,131 @@ export function distillBio150(
     const pita = p?.pitaHrv || p?.baseline28h?.hrv || {};
     const kartu = p?.kartuHarian || {};
 
-    const dt = st?.metric_date || p?.generatedForDate || p?.snapshotAsOf || (typeof p?.asOf === "string" ? p.asOf.slice(0, 10) : null) || lat?.date || "terbaru";
+    const dt =
+      st?.metric_date ||
+      p?.generatedForDate ||
+      p?.snapshotAsOf ||
+      (typeof p?.asOf === "string" ? p.asOf.slice(0, 10) : null) ||
+      lat?.date ||
+      "terbaru";
+
+    const recentFromSeries: Array<Record<string, any>> = Array.isArray(hsObj?.recent_days) ? hsObj!.recent_days : [];
+    const todaySeriesRow =
+      recentFromSeries.find((r) => String(r?.date) === String(dt)) ||
+      (recentFromSeries.length > 0 ? recentFromSeries[recentFromSeries.length - 1] : null);
+
     const bioRdy = st?.readiness_index ?? kes?.skor ?? lat?.biolabReadiness ?? lat?.readiness;
     const zona = sum?.zona || kes?.zona || kes?.status || sum?.status_label || "";
     const hrv = st?.hrv_overnight_ms ?? pita?.hrvMalamTerakhir?.hrvMs ?? lat?.hrvLastNightAvg ?? lat?.hrv_ms;
     const hrvSt = st?.hrv_status || pita?.label || "";
     const rhr = st?.rhr_bpm ?? lat?.restingHeartRate ?? lat?.rhr_bpm;
-    const slpScore = st?.recovery_sleep_score ?? lat?.sleepScore ?? tid?.skor;
+    const slpScore = st?.recovery_sleep_score ?? lat?.sleepScore ?? agSlp?.score ?? tid?.skor;
 
-    const slpSec = Number(lat?.sleepSeconds || 0);
+    const slpSec = Number(lat?.sleepSeconds || agSlp?.durationSeconds || 0);
     const slpHoursRaw =
       typeof sum?.sleep_hours === "number" && sum.sleep_hours > 0
         ? sum.sleep_hours
         : slpSec >= 1800
         ? Math.round((slpSec / 3600) * 10) / 10
-        : Number(tid?.durasiJam || lat?.sleepHours || 0);
+        : Number(tid?.durasiJam || lat?.sleepHours || stFlags.sleep_h || todaySeriesRow?.sleepH || 0);
+
+    const todayBedWib =
+      formatWibClockFromIso181(sum?.sleep_start_wib) ||
+      formatWibClockFromIso181(sum?.sleep_start_local) ||
+      stFlags.bed_wib ||
+      formatWibClockFromIso181(lat?.sleepStartLocal) ||
+      formatWibClockFromIso181(agSlp?.startLocal) ||
+      (String(todaySeriesRow?.date) === String(dt) ? formatWibClockFromIso181(todaySeriesRow?.bedWib) : null);
+
+    const todayWakeWib =
+      formatWibClockFromIso181(sum?.sleep_end_wib) ||
+      formatWibClockFromIso181(sum?.sleep_end_local) ||
+      stFlags.wake_wib ||
+      formatWibClockFromIso181(lat?.sleepEndLocal) ||
+      formatWibClockFromIso181(agSlp?.endLocal) ||
+      (String(todaySeriesRow?.date) === String(dt) ? formatWibClockFromIso181(todaySeriesRow?.wakeWib) : null);
+
+    const secToMinOrNull = (v: unknown): number | null =>
+      typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v / 60) : null;
+
+    const todayDeepMin =
+      sum?.sleep_deep_min ??
+      stFlags.deep_min ??
+      secToMinOrNull(lat?.sleepDeepSeconds) ??
+      secToMinOrNull(agSlp?.deepSeconds) ??
+      (String(todaySeriesRow?.date) === String(dt) ? todaySeriesRow?.deepMin ?? null : null);
+    const todayRemMin =
+      sum?.sleep_rem_min ??
+      stFlags.rem_min ??
+      secToMinOrNull(lat?.sleepRemSeconds) ??
+      secToMinOrNull(agSlp?.remSeconds) ??
+      (String(todaySeriesRow?.date) === String(dt) ? todaySeriesRow?.remMin ?? null : null);
+    const todayLightMin =
+      sum?.sleep_light_min ??
+      stFlags.light_min ??
+      secToMinOrNull(lat?.sleepLightSeconds) ??
+      secToMinOrNull(agSlp?.lightSeconds) ??
+      (String(todaySeriesRow?.date) === String(dt) ? todaySeriesRow?.lightMin ?? null : null);
+    const todayAwakeMin =
+      sum?.sleep_awake_min ??
+      stFlags.awake_min ??
+      secToMinOrNull(lat?.sleepAwakeSeconds) ??
+      secToMinOrNull(agSlp?.awakeSeconds) ??
+      (String(todaySeriesRow?.date) === String(dt) ? todaySeriesRow?.awakeMin ?? null : null);
+    const todaySpo2 =
+      sum?.sleep_spo2_avg ??
+      stFlags.spo2_avg ??
+      lat?.sleepAvgSpO2 ??
+      agSlp?.avgSpO2 ??
+      (String(todaySeriesRow?.date) === String(dt) ? todaySeriesRow?.spo2 ?? null : null);
+    const todaySleepHr =
+      sum?.sleep_hr_avg ??
+      stFlags.sleep_hr_avg ??
+      lat?.sleepAvgHeartRate ??
+      (String(todaySeriesRow?.date) === String(dt) ? todaySeriesRow?.sleepHr ?? null : null);
+    const todaySleepResp =
+      sum?.sleep_respiration_avg ??
+      stFlags.respirasi_tidur ??
+      lat?.respirasiTidur ??
+      (String(todaySeriesRow?.date) === String(dt) ? todaySeriesRow?.resp ?? null : null);
 
     const bbWake = sum?.body_battery_wake ?? lat?.bodyBatteryMax ?? kartu?.bodyBatteryBangun;
     const acwr = st?.training_load_acwr ?? beb?.acwr;
     const ctl = sum?.ctl ?? beb?.ctl;
     const atl = sum?.atl ?? beb?.atl;
     const tsb = sum?.tsb ?? beb?.tsb;
-    const steps = lat?.steps ?? kartu?.langkah;
+    const steps = lat?.steps ?? kartu?.langkah ?? stFlags.steps;
 
     const lines: string[] = [];
     const mainParts = [`Snapshot ${dt}`];
     if (bioRdy != null) mainParts.push(`Kesiapan BioLab ${bioRdy}/100${zona ? ` (Zona ${zona})` : ""}`);
     if (hrv != null) mainParts.push(`HRV Malam ${hrv} ms${hrvSt ? ` (${hrvSt})` : ""}`);
     if (rhr != null) mainParts.push(`RHR ${rhr} bpm`);
-    if (slpHoursRaw >= 1.5) mainParts.push(`Tidur ${slpHoursRaw} jam (Skor ${slpScore ?? "-"})`);
-    else if (slpScore != null) mainParts.push(`Skor Pemulihan Tidur ${slpScore}/100`);
-    if (bbWake != null) mainParts.push(`Body Battery Bangun ${bbWake}`);
+    const todaySleepFmt = formatSleepDetailInline181({
+      sleepH: slpHoursRaw >= 1.0 ? slpHoursRaw : null,
+      sleepScore: slpScore ?? null,
+      bedWib: todayBedWib,
+      wakeWib: todayWakeWib,
+      deepMin: todayDeepMin,
+      remMin: todayRemMin,
+      lightMin: todayLightMin,
+      awakeMin: todayAwakeMin,
+      spo2Avg: todaySpo2,
+      lowestSpo2: stFlags.lowest_spo2,
+      sleepHrAvg: todaySleepHr,
+      respirasiTidur: todaySleepResp,
+      restlessMoments: stFlags.restless_moments,
+      compact: false,
+    });
+    if (todaySleepFmt) mainParts.push(todaySleepFmt);
+    if (bbWake != null) mainParts.push(`Body Battery Bangun ${bbWake}${stFlags.bb_charged != null ? ` (+${stFlags.bb_charged}/-${stFlags.bb_drained ?? "-"})` : ""}`);
     if (steps != null) mainParts.push(`Langkah ${steps}`);
     if (mainParts.length > 1) lines.push("- " + mainParts.join(" · "));
 
     const loadParts: string[] = [];
     if (acwr != null) loadParts.push(`ACWR ${acwr}${sum?.acwr_label ? ` (${sum.acwr_label})` : ""}`);
     if (ctl != null && atl != null) loadParts.push(`PMC CTL ${ctl} / ATL ${atl} / TSB ${tsb ?? Math.round((Number(ctl) - Number(atl)) * 10) / 10}`);
-    let hsObj: Record<string, any> | null = null;
-    if (historySeriesRaw) {
-      try {
-        hsObj = JSON.parse(historySeriesRaw);
-      } catch {}
-    }
+
     const mods = hsObj?.snapshot_modules || {};
     const kh = mods?.kartu_harian || {};
     const pt = mods?.pelatih_tidur || {};
@@ -1066,7 +1423,13 @@ export function distillBio150(
     const targetTidurSore = kh?.target_tidur_kartu_sore || tid?.targetTidur || tid?.jamTidurIdeal || "22:46";
     const batasKopiSore = kh?.batas_kopi_terakhir || tid?.batasKopi || tid?.cutoffKafein || "16:46";
     loadParts.push(`Batas Akhir Kafein/Kopi ${batasKopiSore} WIB`);
-    loadParts.push(`Target Tidur Kartu Harian ${targetTidurSore} WIB${pt?.jam_tidur_target_pelatih ? ` (Pelatih Tidur: ${pt.jam_tidur_target_pelatih} WIB, kebutuhan ${pt.kebutuhan_malam_ini_jam ?? 9} jam, utang tidur 7H ${pt.utang_7hari_jam ?? "-"} jam, HR Nadir ${pt.hr_nadir_bpm ?? "-"} bpm pkl ${pt.hr_nadir_jam ?? "-"})` : ""}`);
+    loadParts.push(
+      `Target Tidur Kartu Harian ${targetTidurSore} WIB${
+        pt?.jam_tidur_target_pelatih
+          ? ` (Pelatih Tidur: target ${pt.jam_tidur_target_pelatih} WIB, rencana bangun ${pt.jam_bangun_rencana || "-"} WIB, kebutuhan ${pt.kebutuhan_malam_ini_jam ?? 8} jam, utang tidur 7H ${pt.utang_7hari_jam ?? "-"} jam, konsistensi 14H ${pt.konsistensi_skor ?? "-"}/100 [SD mulai ±${pt.sd_mulai_menit ?? "-"} mnt, SD bangun ±${pt.sd_bangun_menit ?? "-"} mnt], titik tengah tidur ${pt.midpoint_wib ?? "-"} WIB, HR Nadir ${pt.hr_nadir_bpm ?? "-"} bpm pkl ${pt.hr_nadir_jam ?? "-"} WIB)`
+          : ""
+      }`
+    );
     if (loadParts.length > 0) lines.push("- Beban Resmi & Ritme Sirkadian: " + loadParts.join(" · "));
 
     const headline = sum?.insight_headline || kes?.arahAktivitas || kes?.alasan || sum?.ai_recommendation;
@@ -1107,8 +1470,12 @@ export function distillBio150(
     const ov = mods?.detektor_silent_overreaching;
     const sk = mods?.keteraturan_sirkadian;
     if (ov?.ringkasan || sk?.status) {
+      const skDetail =
+        sk?.sri_14h != null
+          ? `aktif (SRI 14H ${sk.sri_14h}, SRI 28H ${sk.sri_28h ?? "-"}, titik tengah tidur median ${sk.midpoint_median_wib || "-"} WIB, social jetlag ${sk.social_jetlag_menit ?? "-"} menit)`
+          : `${sk?.status || "kalibrasi"} (${sk?.hari_terkumpul ?? 0}/${sk?.syarat_minimum ?? 14} hari)`;
       lines.push(
-        `- Detektor Silent Overreaching & Sirkadian: ${ov?.ringkasan || "Tidak menyala"} (status sinyal=${ov?.menyala ? "AKTIF" : "TIDAK MENYALA"}, ${ov?.syarat_terpenuhi ?? 0}/3 syarat objektif, catatan persepsi pagi ${ov?.persepsi_pagi_tercatat || "0/10"})${sk?.status ? ` · Keteraturan Sirkadian: ${sk.status} (${sk.hari_terkumpul ?? 0}/${sk.syarat_minimum ?? 14} hari)` : ""}`
+        `- Detektor Silent Overreaching & Sirkadian: ${ov?.ringkasan || "Tidak menyala"} (status sinyal=${ov?.menyala ? "AKTIF" : "TIDAK MENYALA"}, ${ov?.syarat_terpenuhi ?? 0}/3 syarat objektif, catatan persepsi pagi ${ov?.persepsi_pagi_tercatat || "0/10"}) · Keteraturan Sirkadian (FP-01): ${skDetail}`
       );
     }
 
@@ -1119,6 +1486,12 @@ export function distillBio150(
       lines.push(`- Pola Statistik Korelasi Pribadi Terbukti (FDR polaWawasan, total ${mods.pola_wawasan_fdr_total} pola signifikan):\n  * ${pStr}`);
     }
 
+    // Inject ALL remaining raw FR965 + 29-block BioLab science modules!
+    if (hsObj?.science_master_inline) {
+      const extraSci = renderFullScienceSupplement182(JSON.stringify(hsObj.science_master_inline));
+      if (extraSci) lines.push(extraSci);
+    }
+
     if (typeof mods?.jurnal_life_events_total === "number" || typeof mods?.rekam_medis_mcu_total === "number") {
       const jCount = mods.jurnal_life_events_total ?? 0;
       const mCount = mods.rekam_medis_mcu_total ?? 0;
@@ -1127,11 +1500,16 @@ export function distillBio150(
       lines.push(`- Status Jurnal Kehidupan & Rekam Medis MCU Tersimpan: Jurnal (${jCount} entri: ${jDetail}) · Rekam Medis MCU (${mCount} entri: ${mDetail})`);
     }
 
-    let recentFromSeries: Array<Record<string, any>> = [];
     if (hsObj) {
       if (hsObj.total_days) {
+        const sleepTimingBase =
+          hsObj.median_bed_wib || hsObj.median_wake_wib
+            ? ` · Median Jam Tidur ${hsObj.median_bed_wib ?? "-"} → Bangun ${hsObj.median_wake_wib ?? "-"} WIB${
+                hsObj.median_deep_min != null ? ` (Median Deep ${hsObj.median_deep_min} mnt, REM ${hsObj.median_rem_min ?? "-"} mnt, ${hsObj.days_with_sleep_window ?? "-"} malam berjendela jam)` : ""
+              }`
+            : "";
         lines.push(
-          `- Riwayat Longitudinal Gabungan (${hsObj.total_days} hari, ${hsObj.first_date} s/d ${hsObj.last_date}): Median HRV ${hsObj.median_hrv_ms ?? "-"} ms · Median RHR ${hsObj.median_rhr_bpm ?? "-"} bpm · Median Tidur ${hsObj.median_sleep_h ?? "-"} jam · Rata-rata Kesiapan 14H ${hsObj.avg_readiness_14d ?? "-"}/100`
+          `- Riwayat Longitudinal Gabungan (${hsObj.total_days} hari, ${hsObj.first_date} s/d ${hsObj.last_date}): Median HRV ${hsObj.median_hrv_ms ?? "-"} ms · Median RHR ${hsObj.median_rhr_bpm ?? "-"} bpm · Median Tidur ${hsObj.median_sleep_h ?? "-"} jam${sleepTimingBase} · Rata-rata Kesiapan 14H ${hsObj.avg_readiness_14d ?? "-"}/100`
         );
       }
       if (Array.isArray(hsObj.monthly_aggregates) && hsObj.monthly_aggregates.length > 0) {
@@ -1140,43 +1518,70 @@ export function distillBio150(
         });
         lines.push(`- Rekap Per Bulan Garmin (Oktober–Desember):\n  * ` + mLines.join("\n  * "));
       }
-      if (Array.isArray(hsObj.recent_days)) {
-        recentFromSeries = hsObj.recent_days;
-      }
     }
 
     const mergedRecentMap = new Map<string, string>();
     for (const r of recentFromSeries) {
       if (!r?.date) continue;
+      const slpTxt =
+        formatSleepDetailInline181({
+          sleepH: r.sleepH ?? null,
+          sleepScore: r.sleepScore ?? null,
+          bedWib: r.bedWib ?? null,
+          wakeWib: r.wakeWib ?? null,
+          deepMin: r.deepMin ?? null,
+          remMin: r.remMin ?? null,
+          lightMin: r.lightMin ?? null,
+          awakeMin: r.awakeMin ?? null,
+          compact: true,
+        }) || `Tidur ${r.sleepH ?? "-"} jam (Skor ${r.sleepScore ?? "-"})`;
       mergedRecentMap.set(
         String(r.date),
-        `${r.date}: HRV ${r.hrv ?? "-"} ms, RHR ${r.rhr ?? "-"} bpm, Tidur ${r.sleepH ?? "-"} jam (Skor ${r.sleepScore ?? "-"}), Stres ${r.stress ?? "-"}${r.sport && r.sport !== "-" ? `, Olahraga ${r.sport}` : ""}`
+        `${r.date}: HRV ${r.hrv ?? "-"} ms, RHR ${r.rhr ?? "-"} bpm, ${slpTxt}, Stres ${r.stress ?? "-"}${r.steps != null ? `, Langkah ${r.steps}` : ""}${r.bbMax != null ? `, BB ${r.bbMax}/${r.bbMin ?? "-"}` : ""}${r.sport && r.sport !== "-" ? `, Olahraga ${r.sport}` : ""}`
       );
     }
-    for (const d of days.slice(-10)) {
+    for (const d of days.slice(-14)) {
       if (!d?.date) continue;
       const dtKey = String(d.date);
+      const existingLine = mergedRecentMap.get(dtKey);
       const sSec = Number(d.sleepSeconds || 0);
       const sHr = sSec >= 1800 ? Math.round((sSec / 3600) * 10) / 10 : d.sleepHours ?? null;
       const hVal = d.hrvLastNightAvg ?? d.hrvLastNight ?? d.hrv_ms ?? null;
       const rVal = d.restingHeartRate ?? d.restingHr ?? d.rhr_bpm ?? null;
-      if (hVal != null || rVal != null || sHr != null) {
+      const bWib = formatWibClockFromIso181(d.sleepStartLocal);
+      const wWib = formatWibClockFromIso181(d.sleepEndLocal);
+      if ((!existingLine || (bWib && !existingLine.includes("mulai "))) && (hVal != null || rVal != null || sHr != null)) {
+        const slpTxt =
+          formatSleepDetailInline181({
+            sleepH: sHr,
+            sleepScore: d.sleepScore ?? null,
+            bedWib: bWib,
+            wakeWib: wWib,
+            deepMin: secToMinOrNull(d.sleepDeepSeconds),
+            remMin: secToMinOrNull(d.sleepRemSeconds),
+            lightMin: secToMinOrNull(d.sleepLightSeconds),
+            awakeMin: secToMinOrNull(d.sleepAwakeSeconds),
+            compact: true,
+          }) || `Tidur ${sHr ?? "-"} jam (Skor ${d.sleepScore ?? "-"})`;
         mergedRecentMap.set(
           dtKey,
-          `${dtKey}: HRV ${hVal ?? "-"} ms, RHR ${rVal ?? "-"} bpm, Tidur ${sHr ?? "-"} jam (Skor ${d.sleepScore ?? "-"}), Stres ${d.stressAvg ?? "-"}${d.steps != null ? `, Langkah ${d.steps}` : ""}`
+          `${dtKey}: HRV ${hVal ?? "-"} ms, RHR ${rVal ?? "-"} bpm, ${slpTxt}, Stres ${d.stressAvg ?? "-"}${d.steps != null ? `, Langkah ${d.steps}` : ""}`
         );
       }
     }
     if (st?.metric_date) {
-      mergedRecentMap.set(
-        String(st.metric_date),
-        `${st.metric_date}: HRV ${hrv ?? "-"} ms, RHR ${rhr ?? "-"} bpm, Tidur ${slpHoursRaw >= 1.5 ? slpHoursRaw : "-"} jam (Skor ${slpScore ?? "-"}), Kesiapan ${bioRdy ?? "-"}/100`
-      );
+      const existingToday = mergedRecentMap.get(String(st.metric_date));
+      if (!existingToday || (todayBedWib && !existingToday.includes("mulai "))) {
+        mergedRecentMap.set(
+          String(st.metric_date),
+          `${st.metric_date}: HRV ${hrv ?? "-"} ms, RHR ${rhr ?? "-"} bpm, ${todaySleepFmt || `Tidur ${slpHoursRaw >= 1.0 ? slpHoursRaw : "-"} jam (Skor ${slpScore ?? "-"})`}, Kesiapan ${bioRdy ?? "-"}/100`
+        );
+      }
     }
-    const sortedRecentKeys = Array.from(mergedRecentMap.keys()).sort().slice(-7);
+    const sortedRecentKeys = Array.from(mergedRecentMap.keys()).sort().slice(-14);
     if (sortedRecentKeys.length >= 2) {
       lines.push(
-        `- Rincian Harian Garmin (${sortedRecentKeys.length} Hari Terakhir):\n  * ` +
+        `- Rincian Harian Garmin (${sortedRecentKeys.length} Hari Terakhir lengkap Jam Tidur/Bangun WIB & Tahapan):\n  * ` +
           sortedRecentKeys.map((k) => mergedRecentMap.get(k)!).join("\n  * ")
       );
     }
@@ -1187,12 +1592,6 @@ export function distillBio150(
   }
 }
 
-/* =========================================================================
-   LONGITUDINAL 69+ DAYS GARMIN BACKFILL ENGINE (SRV-FEAT-03)
-   Reads biolab/state/snapshot.json (dailyHistoryCompact + days + pitaHrv)
-   directly from VAULT_R2 and upserts all historical days into Supabase
-   biolab_daily_metrics + caches BIOLAB_HISTORY_SERIES in NEXUS_KV!
-   ========================================================================= */
 function medianNum(vals: number[]): number | null {
   if (!vals.length) return null;
   const s = [...vals].sort((a, b) => a - b);
@@ -1204,14 +1603,25 @@ function medianNum(vals: number[]): number | null {
 export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
   ok: boolean;
   upserted_days: number;
+  vectorized_health_days?: number;
+  days_with_sleep_window?: number;
+  days_with_sleep_stages?: number;
   first_date: string | null;
   last_date: string | null;
   median_hrv_ms: number | null;
   median_rhr_bpm: number | null;
   median_sleep_h: number | null;
+  median_bed_wib?: string | null;
+  median_wake_wib?: string | null;
+  median_deep_min?: number | null;
+  median_rem_min?: number | null;
+  classified_ecosystem?: ClassifiedBiolabIngestSummary182;
 }> {
-  const [snapObj, kvStateRaw] = await Promise.all([
+  const [snapObj, sleepChronoObj, sportBioObj, fr965Obj, kvStateRaw] = await Promise.all([
     env.VAULT_R2.get("biolab/state/snapshot.json"),
+    env.VAULT_R2.get("biolab/state/sleep_chronology.json").catch(() => null),
+    env.VAULT_R2.get("biolab/state/sport_biomechanics.json").catch(() => null),
+    env.VAULT_R2.get("biolab/state/garmin_fr965_telemetry.json").catch(() => null),
     env.NEXUS_KV.get("BIOLAB_STATE"),
   ]);
   if (!snapObj) {
@@ -1227,28 +1637,142 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
   }
 
   const snap = (await snapObj.json()) as Record<string, any>;
+  const sleepChronoPayload = sleepChronoObj ? ((await sleepChronoObj.json().catch(() => null)) as Record<string, any> | null) : null;
+  const sportBioPayload = sportBioObj ? ((await sportBioObj.json().catch(() => null)) as Record<string, any> | null) : null;
+  const fr965Payload = fr965Obj ? ((await fr965Obj.json().catch(() => null)) as Record<string, any> | null) : null;
   const liveState = kvStateRaw ? (JSON.parse(kvStateRaw) as Record<string, any>) : null;
+
+  interface SleepChronoMeta {
+    bedWib: string | null;
+    wakeWib: string | null;
+    startLocal: string | null;
+    endLocal: string | null;
+    deepMin: number | null;
+    remMin: number | null;
+    lightMin: number | null;
+    awakeMin: number | null;
+    spo2: number | null;
+    lowestSpo2: number | null;
+    sleepHr: number | null;
+    resp: number | null;
+    respWake: number | null;
+    restless: number | null;
+    bbMax: number | null;
+    bbMin: number | null;
+    bbCharged: number | null;
+    bbDrained: number | null;
+    floors: number | null;
+    calTotal: number | null;
+    calActive: number | null;
+    intensityMin: number | null;
+    steps: number | null;
+  }
+
+  const secToMin = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v / 60) : null;
+
+  const sleepByDate = new Map<string, SleepChronoMeta>();
+  if (Array.isArray(sleepChronoPayload?.days)) {
+    for (const sc of sleepChronoPayload!.days) {
+      if (!sc?.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(sc.date))) continue;
+      const dt = String(sc.date);
+      sleepByDate.set(dt, {
+        bedWib: formatWibClockFromIso181(sc.bed_wib) || formatWibClockFromIso181(sc.sleep_start_local),
+        wakeWib: formatWibClockFromIso181(sc.wake_wib) || formatWibClockFromIso181(sc.sleep_end_local),
+        startLocal: sc.sleep_start_local || null,
+        endLocal: sc.sleep_end_local || null,
+        deepMin: typeof sc.deep_min === "number" ? Math.round(sc.deep_min) : null,
+        remMin: typeof sc.rem_min === "number" ? Math.round(sc.rem_min) : null,
+        lightMin: typeof sc.light_min === "number" ? Math.round(sc.light_min) : null,
+        awakeMin: typeof sc.awake_min === "number" ? Math.round(sc.awake_min) : null,
+        spo2: typeof sc.spo2_avg === "number" ? sc.spo2_avg : null,
+        lowestSpo2: typeof sc.lowest_spo2 === "number" ? sc.lowest_spo2 : null,
+        sleepHr: typeof sc.sleep_hr_avg === "number" ? sc.sleep_hr_avg : null,
+        resp: typeof sc.respirasi_tidur === "number" ? sc.respirasi_tidur : null,
+        respWake: typeof sc.respirasi_bangun === "number" ? sc.respirasi_bangun : null,
+        restless: typeof sc.restless_moments === "number" ? sc.restless_moments : null,
+        bbMax: typeof sc.bb_max === "number" ? sc.bb_max : null,
+        bbMin: typeof sc.bb_min === "number" ? sc.bb_min : null,
+        bbCharged: typeof sc.bb_charged === "number" ? sc.bb_charged : null,
+        bbDrained: typeof sc.bb_drained === "number" ? sc.bb_drained : null,
+        floors: typeof sc.floors_ascended === "number" ? sc.floors_ascended : null,
+        calTotal: typeof sc.calories_total === "number" ? sc.calories_total : null,
+        calActive: typeof sc.calories_active === "number" ? sc.calories_active : null,
+        intensityMin: typeof sc.intensity_total === "number" ? sc.intensity_total : null,
+        steps: typeof sc.steps === "number" ? Math.round(sc.steps) : null,
+      });
+    }
+  }
 
   const daysByDate = new Map<string, Record<string, any>>();
   if (Array.isArray(snap.days)) {
     for (const d of snap.days) {
       if (d?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date))) {
-        daysByDate.set(String(d.date), d);
+        const dt = String(d.date);
+        daysByDate.set(dt, d);
+        const prev = sleepByDate.get(dt);
+        sleepByDate.set(dt, {
+          bedWib: prev?.bedWib || formatWibClockFromIso181(d.sleepStartLocal),
+          wakeWib: prev?.wakeWib || formatWibClockFromIso181(d.sleepEndLocal),
+          startLocal: prev?.startLocal || d.sleepStartLocal || null,
+          endLocal: prev?.endLocal || d.sleepEndLocal || null,
+          deepMin: prev?.deepMin ?? secToMin(d.sleepDeepSeconds),
+          remMin: prev?.remMin ?? secToMin(d.sleepRemSeconds),
+          lightMin: prev?.lightMin ?? secToMin(d.sleepLightSeconds),
+          awakeMin: prev?.awakeMin ?? secToMin(d.sleepAwakeSeconds),
+          spo2: prev?.spo2 ?? (typeof d.sleepAvgSpO2 === "number" ? Math.round(d.sleepAvgSpO2 * 10) / 10 : null),
+          lowestSpo2: prev?.lowestSpo2 ?? null,
+          sleepHr: prev?.sleepHr ?? (typeof d.sleepAvgHeartRate === "number" ? Math.round(d.sleepAvgHeartRate * 10) / 10 : null),
+          resp: prev?.resp ?? (typeof d.respirasiTidur === "number" ? Math.round(d.respirasiTidur * 10) / 10 : null),
+          respWake: prev?.respWake ?? null,
+          restless: prev?.restless ?? null,
+          bbMax: prev?.bbMax ?? d.bodyBatteryMax ?? null,
+          bbMin: prev?.bbMin ?? d.bodyBatteryMin ?? null,
+          bbCharged: prev?.bbCharged ?? d.bodyBatteryCharged ?? null,
+          bbDrained: prev?.bbDrained ?? d.bodyBatteryDrained ?? null,
+          floors: prev?.floors ?? d.floorsAscended ?? null,
+          calTotal: prev?.calTotal ?? d.caloriesTotal ?? null,
+          calActive: prev?.calActive ?? d.caloriesActive ?? null,
+          intensityMin: prev?.intensityMin ?? d.intensityTotal ?? null,
+          steps: prev?.steps ?? (typeof d.steps === "number" ? Math.round(d.steps) : null),
+        });
       }
     }
   }
 
+  const agDate = String(snap?.atAGlance?.date || snap?.generatedForDate || "");
+  const agSlp = snap?.atAGlance?.sleepScore;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(agDate) && agSlp && typeof agSlp === "object") {
+    const prev = sleepByDate.get(agDate);
+    sleepByDate.set(agDate, {
+      bedWib: prev?.bedWib || formatWibClockFromIso181(agSlp.startLocal),
+      wakeWib: prev?.wakeWib || formatWibClockFromIso181(agSlp.endLocal),
+      startLocal: prev?.startLocal || agSlp.startLocal || null,
+      endLocal: prev?.endLocal || agSlp.endLocal || null,
+      deepMin: prev?.deepMin ?? secToMin(agSlp.deepSeconds),
+      remMin: prev?.remMin ?? secToMin(agSlp.remSeconds),
+      lightMin: prev?.lightMin ?? secToMin(agSlp.lightSeconds),
+      awakeMin: prev?.awakeMin ?? secToMin(agSlp.awakeSeconds),
+      spo2: prev?.spo2 ?? (typeof agSlp.avgSpO2 === "number" ? Math.round(agSlp.avgSpO2 * 10) / 10 : null),
+      lowestSpo2: prev?.lowestSpo2 ?? null,
+      sleepHr: prev?.sleepHr ?? null,
+      resp: prev?.resp ?? null,
+      respWake: prev?.respWake ?? null,
+      restless: prev?.restless ?? null,
+      bbMax: prev?.bbMax ?? snap?.atAGlance?.bodyBattery?.highest ?? null,
+      bbMin: prev?.bbMin ?? snap?.atAGlance?.bodyBattery?.lowest ?? null,
+      bbCharged: prev?.bbCharged ?? snap?.atAGlance?.bodyBattery?.charged ?? null,
+      bbDrained: prev?.bbDrained ?? snap?.atAGlance?.bodyBattery?.drained ?? null,
+      floors: prev?.floors ?? null,
+      calTotal: prev?.calTotal ?? snap?.atAGlance?.calories?.total ?? null,
+      calActive: prev?.calActive ?? snap?.atAGlance?.calories?.active ?? null,
+      intensityMin: prev?.intensityMin ?? null,
+      steps: prev?.steps ?? (typeof snap?.atAGlance?.steps?.total === "number" ? Math.round(snap.atAGlance.steps.total) : null),
+    });
+  }
+
   const compactStr = typeof snap.dailyHistoryCompact === "string" ? snap.dailyHistoryCompact : "";
-  const compactRows: Array<{
-    date: string;
-    hrv: number | null;
-    rhr: number | null;
-    sleepH: number | null;
-    sleepScore: number | null;
-    stress: number | null;
-    sport: string;
-    event: string;
-  }> = [];
+  const compactRows: Array<Record<string, any>> = [];
 
   for (const rawLine of compactStr.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -1262,6 +1786,7 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
       const n = Number(s);
       return Number.isFinite(n) ? n : null;
     };
+    const sm = sleepByDate.get(date);
     compactRows.push({
       date,
       hrv: numOrNull(cols[1]),
@@ -1271,13 +1796,34 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
       stress: numOrNull(cols[5]),
       sport: (cols[6] || "-").trim(),
       event: (cols[7] || "-").trim(),
+      bedWib: sm?.bedWib ?? null,
+      wakeWib: sm?.wakeWib ?? null,
+      deepMin: sm?.deepMin ?? null,
+      remMin: sm?.remMin ?? null,
+      lightMin: sm?.lightMin ?? null,
+      awakeMin: sm?.awakeMin ?? null,
+      spo2: sm?.spo2 ?? null,
+      lowestSpo2: sm?.lowestSpo2 ?? null,
+      sleepHr: sm?.sleepHr ?? null,
+      resp: sm?.resp ?? null,
+      respWake: sm?.respWake ?? null,
+      restless: sm?.restless ?? null,
+      bbMax: sm?.bbMax ?? null,
+      bbMin: sm?.bbMin ?? null,
+      bbCharged: sm?.bbCharged ?? null,
+      bbDrained: sm?.bbDrained ?? null,
+      floors: sm?.floors ?? null,
+      calTotal: sm?.calTotal ?? null,
+      calActive: sm?.calActive ?? null,
+      intensityMin: sm?.intensityMin ?? null,
+      steps: sm?.steps ?? null,
     });
   }
 
-  // Ensure any date in snap.days not in compactRows is also included
   for (const [dt, dObj] of daysByDate.entries()) {
     if (!compactRows.some((r) => r.date === dt)) {
       const slpSec = Number(dObj.sleepSeconds || 0);
+      const sm = sleepByDate.get(dt);
       compactRows.push({
         date: dt,
         hrv: typeof dObj.hrvLastNightAvg === "number" ? dObj.hrvLastNightAvg : typeof dObj.hrvLastNight === "number" ? dObj.hrvLastNight : null,
@@ -1287,19 +1833,54 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
         stress: typeof dObj.stressAvg === "number" ? dObj.stressAvg : null,
         sport: "-",
         event: "-",
+        bedWib: sm?.bedWib ?? null,
+        wakeWib: sm?.wakeWib ?? null,
+        deepMin: sm?.deepMin ?? null,
+        remMin: sm?.remMin ?? null,
+        lightMin: sm?.lightMin ?? null,
+        awakeMin: sm?.awakeMin ?? null,
+        spo2: sm?.spo2 ?? null,
+        lowestSpo2: sm?.lowestSpo2 ?? null,
+        sleepHr: sm?.sleepHr ?? null,
+        resp: sm?.resp ?? null,
+        respWake: sm?.respWake ?? null,
+        restless: sm?.restless ?? null,
+        bbMax: sm?.bbMax ?? null,
+        bbMin: sm?.bbMin ?? null,
+        bbCharged: sm?.bbCharged ?? null,
+        bbDrained: sm?.bbDrained ?? null,
+        floors: sm?.floors ?? null,
+        calTotal: sm?.calTotal ?? null,
+        calActive: sm?.calActive ?? null,
+        intensityMin: sm?.intensityMin ?? null,
+        steps: sm?.steps ?? null,
       });
     }
   }
 
-  compactRows.sort((a, b) => a.date.localeCompare(b.date));
+  compactRows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
   const allHrvs = compactRows.map((r) => r.hrv).filter((x): x is number => typeof x === "number" && x > 0);
   const allRhrs = compactRows.map((r) => r.rhr).filter((x): x is number => typeof x === "number" && x > 0);
   const allSleeps = compactRows.map((r) => r.sleepH).filter((x): x is number => typeof x === "number" && x >= 1.5);
+  const allBedAxes = compactRows.map((r) => bedClockToEveningAxisMin181(r.bedWib)).filter((x): x is number => x != null);
+  const allWakeMins = compactRows
+    .map((r) => {
+      if (!r.wakeWib || !/^\d{2}:\d{2}$/.test(r.wakeWib)) return null;
+      const [h, m] = String(r.wakeWib).split(":").map(Number);
+      return Number.isFinite(h) && Number.isFinite(m) ? h! * 60 + m! : null;
+    })
+    .filter((x): x is number => x != null);
+  const allDeeps = compactRows.filter((r) => (r.sleepH ?? 0) >= 1.5 && typeof r.deepMin === "number").map((r) => r.deepMin as number);
+  const allRems = compactRows.filter((r) => (r.sleepH ?? 0) >= 1.5 && typeof r.remMin === "number").map((r) => r.remMin as number);
 
   const medHrv = medianNum(allHrvs) ?? 75;
   const medRhr = medianNum(allRhrs) ?? 53;
   const medSleep = medianNum(allSleeps) ?? 6.5;
+  const medBedWib = sleepChronoPayload?.median_bed_wib || axisMinToClock181(medianNum(allBedAxes), 18);
+  const medWakeWib = sleepChronoPayload?.median_wake_wib || axisMinToClock181(medianNum(allWakeMins), 0);
+  const medDeepMin = sleepChronoPayload?.median_deep_min ?? (allDeeps.length ? Math.round(medianNum(allDeeps)!) : null);
+  const medRemMin = sleepChronoPayload?.median_rem_min ?? (allRems.length ? Math.round(medianNum(allRems)!) : null);
 
   const bandLow = Number(snap?.pitaHrv?.batasBawah ?? Math.round(medHrv * 0.88));
   const bandHigh = Number(snap?.pitaHrv?.batasAtas ?? Math.round(medHrv * 1.14));
@@ -1308,8 +1889,34 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
   const snapReadiness = typeof snap?.kesiapan?.skor === "number" ? Math.round(snap.kesiapan.skor) : null;
   const syncedIso = new Date().toISOString();
 
+  const buildRowFlags = (row: Record<string, any>): string[] => {
+    const flags: string[] = [];
+    if (row.sleepH != null) flags.push(`sleep_h:${row.sleepH}`);
+    if (row.bedWib) flags.push(`bed_wib:${row.bedWib}`);
+    if (row.wakeWib) flags.push(`wake_wib:${row.wakeWib}`);
+    if (row.deepMin != null) flags.push(`deep_m:${row.deepMin}`);
+    if (row.remMin != null) flags.push(`rem_m:${row.remMin}`);
+    if (row.lightMin != null) flags.push(`light_m:${row.lightMin}`);
+    if (row.awakeMin != null) flags.push(`awake_m:${row.awakeMin}`);
+    if (row.spo2 != null) flags.push(`spo2:${row.spo2}`);
+    if (row.lowestSpo2 != null) flags.push(`spo2_min:${row.lowestSpo2}`);
+    if (row.sleepHr != null) flags.push(`slp_hr:${row.sleepHr}`);
+    if (row.resp != null) flags.push(`resp:${row.resp}`);
+    if (row.respWake != null) flags.push(`resp_wake:${row.respWake}`);
+    if (row.restless != null) flags.push(`restless:${row.restless}`);
+    if (row.bbCharged != null) flags.push(`bb_chg:${row.bbCharged}`);
+    if (row.bbDrained != null) flags.push(`bb_drn:${row.bbDrained}`);
+    if (row.floors != null) flags.push(`floors:${row.floors}`);
+    if (row.calActive != null) flags.push(`cal_act:${row.calActive}`);
+    if (row.intensityMin != null) flags.push(`int_min:${row.intensityMin}`);
+    if (row.steps != null) flags.push(`steps:${row.steps}`);
+    if (row.stress != null) flags.push(`stress:${row.stress}`);
+    if (row.sport && row.sport !== "-") flags.push(`sport:${String(row.sport).slice(0, 48)}`);
+    if (row.event && row.event !== "-") flags.push(`event:${String(row.event).slice(0, 48)}`);
+    return flags;
+  };
+
   const recordsToUpsert = compactRows.map((row) => {
-    const dayFull = daysByDate.get(row.date);
     const hrvVal = row.hrv;
     const rhrVal = row.rhr != null ? Math.round(row.rhr) : null;
     const slpScore = row.sleepScore != null ? Math.max(0, Math.min(100, Math.round(row.sleepScore))) : null;
@@ -1321,7 +1928,6 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
       else hrvStatus = "BALANCED";
     }
 
-    // Derive deterministic historical readiness when not explicitly today's BioLab kesiapan
     let readiness = 76;
     if (row.date === snapGenDate && snapReadiness != null) {
       readiness = snapReadiness;
@@ -1335,10 +1941,11 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
       readiness = Math.max(15, Math.min(99, Math.round(sleepPart + hrvPart + 10 - Math.max(-4, rhrDelta * 1.6) - stressPen)));
     }
 
-    // Preserve exact live today values if this row matches BIOLAB_STATE.metric_date
+    const enrichedFlags = buildRowFlags(row);
+
     if (liveState && liveState.metric_date === row.date) {
       return {
-        metric_date: row.date,
+        metric_date: String(row.date),
         synced_at: liveState.synced_at || syncedIso,
         device_profile: String(liveState.device_profile || "Garmin Forerunner 965").slice(0, 64),
         hrv_overnight_ms: typeof liveState.hrv_overnight_ms === "number" ? liveState.hrv_overnight_ms : hrvVal,
@@ -1347,25 +1954,12 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
         recovery_sleep_score: typeof liveState.recovery_sleep_score === "number" ? liveState.recovery_sleep_score : slpScore,
         training_load_acwr: typeof liveState.training_load_acwr === "number" ? liveState.training_load_acwr : latestAcwr,
         readiness_index: typeof liveState.readiness_index === "number" ? liveState.readiness_index : readiness,
-        clinical_flags: Array.isArray(liveState.clinical_flags) && liveState.clinical_flags.length > 0
-          ? liveState.clinical_flags
-          : [
-              ...(row.sleepH != null ? [`sleep_h:${row.sleepH}`] : []),
-              ...(dayFull?.steps != null ? [`steps:${dayFull.steps}`] : []),
-              ...(row.sport !== "-" ? [`sport:${row.sport.slice(0, 48)}`] : []),
-            ],
+        clinical_flags: enrichedFlags.length > 0 ? enrichedFlags : Array.isArray(liveState.clinical_flags) ? liveState.clinical_flags : [],
       };
     }
 
-    const flags: string[] = [];
-    if (row.sleepH != null) flags.push(`sleep_h:${row.sleepH}`);
-    if (dayFull?.steps != null) flags.push(`steps:${dayFull.steps}`);
-    if (row.stress != null) flags.push(`stress:${row.stress}`);
-    if (row.sport && row.sport !== "-") flags.push(`sport:${row.sport.slice(0, 48)}`);
-    if (row.event && row.event !== "-") flags.push(`event:${row.event.slice(0, 48)}`);
-
     return {
-      metric_date: row.date,
+      metric_date: String(row.date),
       synced_at: syncedIso,
       device_profile: "Garmin Forerunner 965",
       hrv_overnight_ms: hrvVal,
@@ -1374,17 +1968,53 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
       recovery_sleep_score: slpScore,
       training_load_acwr: row.date === snapGenDate ? latestAcwr : 1.0,
       readiness_index: readiness,
-      clinical_flags: flags,
+      clinical_flags: enrichedFlags,
     };
   });
 
   if (recordsToUpsert.length > 0) {
-    // Batch upsert in chunks of 50 rows
     for (let i = 0; i < recordsToUpsert.length; i += 50) {
       const chunk = recordsToUpsert.slice(i, i + 50);
       await sbInsert142(env, "biolab_daily_metrics", chunk, "metric_date");
     }
   }
+
+  // Hydrate BIOLAB_STATE.summary with today's WIB sleep window & stages
+  if (liveState && liveState.metric_date) {
+    const smLive = sleepByDate.get(String(liveState.metric_date));
+    if (smLive) {
+      const nextState = {
+        ...liveState,
+        clinical_flags: recordsToUpsert.find((r) => r.metric_date === liveState.metric_date)?.clinical_flags || liveState.clinical_flags || [],
+        summary: {
+          ...(liveState.summary || {}),
+          sleep_start_wib: liveState.summary?.sleep_start_wib || smLive.bedWib,
+          sleep_end_wib: liveState.summary?.sleep_end_wib || smLive.wakeWib,
+          sleep_start_local: liveState.summary?.sleep_start_local || smLive.startLocal,
+          sleep_end_local: liveState.summary?.sleep_end_local || smLive.endLocal,
+          sleep_deep_min: liveState.summary?.sleep_deep_min ?? smLive.deepMin,
+          sleep_rem_min: liveState.summary?.sleep_rem_min ?? smLive.remMin,
+          sleep_light_min: liveState.summary?.sleep_light_min ?? smLive.lightMin,
+          sleep_awake_min: liveState.summary?.sleep_awake_min ?? smLive.awakeMin,
+          sleep_spo2_avg: liveState.summary?.sleep_spo2_avg ?? smLive.spo2,
+          sleep_hr_avg: liveState.summary?.sleep_hr_avg ?? smLive.sleepHr,
+          sleep_respiration_avg: liveState.summary?.sleep_respiration_avg ?? smLive.resp,
+        },
+      };
+      await env.NEXUS_KV.put("BIOLAB_STATE", JSON.stringify(nextState));
+    }
+  }
+
+  // Ingest Taxonomies 2, 3, 4, 5 (Sport Biomechanics Vectors + 3 Wiki Taxonomy Nodes + Canonical Habits + BIOLAB_SCIENCE_MASTER)
+  const classifiedSummary = await ingestClassifiedBiolabEcosystem182(
+    env,
+    snap,
+    sleepChronoPayload,
+    sportBioPayload,
+    fr965Payload
+  );
+  const sciMasterRaw = await env.NEXUS_KV.get("BIOLAB_SCIENCE_MASTER").catch(() => null);
+  const sciMasterObj = sciMasterRaw ? JSON.parse(sciMasterRaw) : null;
 
   const last14 = recordsToUpsert.slice(-14);
   const avgRdy14 =
@@ -1392,33 +2022,41 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
       ? Math.round(last14.reduce((acc, r) => acc + (r.readiness_index || 75), 0) / last14.length)
       : null;
 
+  const daysWithSleepWindow = compactRows.filter((r) => Boolean(r.bedWib && r.wakeWib)).length;
+  const daysWithSleepStages = compactRows.filter((r) => r.deepMin != null || r.remMin != null).length;
+
   const seriesMeta = {
     updated_at: syncedIso,
     total_days: recordsToUpsert.length,
+    days_with_sleep_window: daysWithSleepWindow,
+    days_with_sleep_stages: daysWithSleepStages,
     first_date: recordsToUpsert[0]?.metric_date || null,
     last_date: recordsToUpsert[recordsToUpsert.length - 1]?.metric_date || null,
     median_hrv_ms: medHrv,
     median_rhr_bpm: medRhr,
     median_sleep_h: medSleep,
+    median_bed_wib: medBedWib,
+    median_wake_wib: medWakeWib,
+    median_deep_min: medDeepMin,
+    median_rem_min: medRemMin,
     avg_readiness_14d: avgRdy14,
     monthly_aggregates: Array.isArray(snap.monthlyAggregates) ? snap.monthlyAggregates : [],
-    recent_days: compactRows.slice(-10),
+    recent_days: compactRows.slice(-14),
     snapshot_modules: extractSnapshotModulesDigest161(snap),
+    science_master_inline: sciMasterObj,
   };
   await env.NEXUS_KV.put("BIOLAB_HISTORY_SERIES", JSON.stringify(seriesMeta));
 
+  // Taxonomy 1: BIOLAB_DAILY_CHRONOLOGY (`biovec_YYYY-MM-DD`)
   let vectorizedDays = 0;
-  const compactByDate = new Map(compactRows.map((cr) => [cr.date, cr]));
+  const compactByDate = new Map(compactRows.map((cr) => [String(cr.date), cr]));
   const BATCH_SZ = 25;
   for (let i = 0; i < recordsToUpsert.length; i += BATCH_SZ) {
     const slice = recordsToUpsert.slice(i, i + BATCH_SZ);
     const narratives = slice.map((rec) => {
       const cr = compactByDate.get(rec.metric_date);
       const dayFull = daysByDate.get(rec.metric_date);
-      const slpFromFlag = (() => {
-        const fl = (rec.clinical_flags || []).find((f: string) => String(f).startsWith("sleep_h:"));
-        return fl ? Number(String(fl).split(":")[1]) : null;
-      })();
+      const flMeta = parseClinicalFlagsMeta181(rec.clinical_flags);
       return {
         rec,
         nar: buildDailyHealthVectorNarrative170({
@@ -1429,11 +2067,31 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
           rhr_bpm: rec.rhr_bpm,
           recovery_sleep_score: rec.recovery_sleep_score,
           training_load_acwr: rec.training_load_acwr,
-          sleep_h: cr?.sleepH ?? slpFromFlag ?? (rec.metric_date === liveState?.metric_date ? liveState?.summary?.sleep_hours : null),
-          stress: cr?.stress ?? dayFull?.stressAvg ?? null,
-          steps: dayFull?.steps ?? null,
-          sport: cr?.sport ?? null,
-          event: cr?.event ?? null,
+          sleep_h: cr?.sleepH ?? flMeta.sleep_h ?? (rec.metric_date === liveState?.metric_date ? liveState?.summary?.sleep_hours : null),
+          bed_wib: cr?.bedWib ?? flMeta.bed_wib,
+          wake_wib: cr?.wakeWib ?? flMeta.wake_wib,
+          deep_min: cr?.deepMin ?? flMeta.deep_min,
+          rem_min: cr?.remMin ?? flMeta.rem_min,
+          light_min: cr?.lightMin ?? flMeta.light_min,
+          awake_min: cr?.awakeMin ?? flMeta.awake_min,
+          spo2_avg: cr?.spo2 ?? flMeta.spo2_avg,
+          lowest_spo2: cr?.lowestSpo2 ?? flMeta.lowest_spo2,
+          sleep_hr_avg: cr?.sleepHr ?? flMeta.sleep_hr_avg,
+          respirasi_tidur: cr?.resp ?? flMeta.respirasi_tidur,
+          respirasi_bangun: cr?.respWake ?? flMeta.respirasi_bangun,
+          restless_moments: cr?.restless ?? flMeta.restless_moments,
+          bb_max: cr?.bbMax ?? null,
+          bb_min: cr?.bbMin ?? null,
+          bb_charged: cr?.bbCharged ?? flMeta.bb_charged,
+          bb_drained: cr?.bbDrained ?? flMeta.bb_drained,
+          floors: cr?.floors ?? flMeta.floors,
+          calories_total: cr?.calTotal ?? null,
+          calories_active: cr?.calActive ?? flMeta.calories_active,
+          intensity_min: cr?.intensityMin ?? flMeta.intensity_min,
+          stress: cr?.stress ?? dayFull?.stressAvg ?? flMeta.stress,
+          steps: cr?.steps ?? dayFull?.steps ?? flMeta.steps,
+          sport: cr?.sport ?? flMeta.sport,
+          event: cr?.event ?? flMeta.event,
         }),
       };
     });
@@ -1455,8 +2113,8 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
         distilled_summary: narratives[k]!.nar.summary,
         structured_data: narratives[k]!.nar.structured,
         deliverable_manifest: [],
-        r2_source_key: null,
-        content_hash: await sha256Hex142(`BIOVEC170:${dt}`),
+        r2_source_key: "biolab/state/sleep_chronology.json",
+        content_hash: await sha256Hex142(`BIOVEC182:${dt}`),
         is_active: true,
         embedding_version: "bge-m3-v1",
         embedding: vec,
@@ -1472,11 +2130,18 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
     ok: true,
     upserted_days: recordsToUpsert.length,
     vectorized_health_days: vectorizedDays,
+    days_with_sleep_window: daysWithSleepWindow,
+    days_with_sleep_stages: daysWithSleepStages,
     first_date: seriesMeta.first_date,
     last_date: seriesMeta.last_date,
     median_hrv_ms: medHrv,
     median_rhr_bpm: medRhr,
     median_sleep_h: medSleep,
+    median_bed_wib: medBedWib,
+    median_wake_wib: medWakeWib,
+    median_deep_min: medDeepMin,
+    median_rem_min: medRemMin,
+    classified_ecosystem: classifiedSummary,
   };
 }
 
@@ -1592,13 +2257,15 @@ export function computeHolisticTrendAndWorkCoach170(
 
   const focusWindowRecommendation = isUnfitTrend
     ? dow === 0
-      ? "Pagi 08:30–10:30 WIB: gunakan hanya untuk 1 sesi diskusi belajar ringan atau perencanaan minggu depan tanpa beban tenggat berat."
-      : "Jendela Fokus Emas Pagi (08:00–11:00 WIB): kunci HANYA 1 pekerjaan berprioritas tertinggi/arsitektur inti saat ketajaman korteks pagi masih segar (batasi sesi fokus 60–90 menit dengan jeda singkat)."
-    : "Jendela Deep Work Penuh (08:00–11:45 WIB): kondisi fit mendukung eksekusi fitur kompleks, riset mendalam, dan sesi belajar konseptual intensif.";
+      ? "Minggu libur kantor: santai dulu pagi ini buat bayar utang tidur; ngulik proyek AI/aplikasinya geser ke siang atau sore secukupnya."
+      : "Pagi di kantor (08:00–11:00 WIB): mumpung urutan kerjaan meja/komputer fleksibel, cicil kerjaan yang paling butuh ketelitian pagi ini selagi mata masih segar."
+    : dow === 0
+    ? "Minggu libur kantor: badan segar buat santai pagi lalu eksplorasi proyek AI/aplikasi lebih leluasa atau olahraga."
+    : "Pagi di kantor (08:00–11:30 WIB): badan stabil buat beresin kerjaan meja yang agak rumit sebelum istirahat siang.";
 
   const afternoonStrategy = isUnfitTrend
-    ? `Siang–Sore (13:00–16:00 WIB): geser ke tugas berisiko rendah (review, dokumentasi, rapikan catatan, komunikasi ringan); tunda refactor/mutasi berisiko tinggi, stop kafein pukul ${batasKopiWib} WIB, dan tutup layar kerja tepat waktu menuju target tidur ${targetTidurWib} WIB.`
-    : `Siang–Sore (13:00–16:00 WIB): lanjutkan implementasi terukur & diskusi eksplorasi; jaga batas kopi ${batasKopiWib} WIB agar ritme sirkadian menuju ${targetTidurWib} WIB tetap terjaga.`;
+    ? `Siang–Malam: istirahat siang cek proyek sebentar saja, sore selesaikan kerjaan meja ringan sampai pulang naik motor (10–25 mnt), malam nanti jangan begadang ngulik proyek dan mulai istirahat sekitar ${targetTidurWib} WIB (kopi terakhir ${batasKopiWib} WIB).`
+    : `Siang–Malam: selesaikan sisa kerjaan kantor sampai sore, lanjut olahraga sore (lari / tenis Selasa) atau garap proyek AI/aplikasi malam hari sepulang kerja dengan batas ngopi ${batasKopiWib} WIB dan lepas layar mendekati ${targetTidurWib} WIB.`;
 
   const recentTopics: string[] = [];
   for (const n of recentNotes) {
@@ -2239,7 +2906,7 @@ export async function runEpistemicMemoryLifecycle150(
       "4. CORROBORATE: Jika pengguna menyampaikan fakta yang isinya persis sama tanpa detail baru, gunakan op \"CORROBORATE\" dengan \"target_id\" fakta lama.",
       "5. DELETE_TOPIC: Jika pengguna meminta menghapus/melupakan catatan atau topik tertentu, gunakan op \"DELETE_TOPIC\" dengan \"target_id\" (bila ada di EXISTING_HABITS) dan 1-3 kata kunci spesifik di \"topic_keywords\" (misal [\"kalimantan\"] atau [\"headset\"]).",
       "6. TANGKAP SEMUA FAKTA BARU: Jangan kembalikan NOOP apabila pengguna sedang memberi tahu fakta/kebiasaan/aturan/preferensi/konteks proyek/nama/rutinitas (termasuk kebiasaan melepas jam tangan pintar, kondisi baterai, peralatan, aktivitas harian, dsb.)!",
-      "6. Dilarang menyertakan merek/tipe smartphone atau kalimat pengandaian.",
+      "6. Tulis fact_text secara lugas dan alami seperti catatan pribadi sehari-hari (JANGAN memakai awalan kaku laporan pihak ketiga seperti 'Pengguna memiliki kebiasaan...' atau 'Gayuh merupakan...'). Dilarang menyertakan merek/tipe smartphone atau kalimat pengandaian.",
       "Balas HANYA JSON murni: {\"operations\":[{\"op\":\"ADD\",\"topic_key\":\"jadwal_kerja_rutin\",\"domain_scope\":\"GLOBAL\",\"title\":\"Jadwal Kerja Rutin\",\"fact_text\":\"...\",\"target_id\":null,\"topic_keywords\":[],\"confidence\":0.96}]} atau {\"operations\":[{\"op\":\"NOOP\"}]}",
     ].join("\n");
 
@@ -2889,7 +3556,7 @@ export async function captureEpisodicConversation170(
           role: "system",
           content:
             "Kamu kurator memori episodik asisten pribadi Gayuh. Rangkum inti percakapan (topik belajar, keputusan kerja/teknis, cerita hidup/rutinitas, atau evaluasi kesehatan) menjadi 1 objek JSON murni tanpa teks lain: " +
-            '{"worth_saving":true,"topic_slug":"2_sampai_4_kata_snake_case","category":"TECH_RESEARCH|CODE_DEBUG|IDEA_SPARK|EVENT_TASK|PERSONAL_NOTE","title":"Judul Spesifik <=68 karakter","summary":"Intisari 1-2 kalimat padat apa yang dipelajari/dibahas oleh Gayuh","key_points":["Poin mekanisme/konsep 1","Poin mekanisme/konsep 2"],"related_topics":["Konsep Terkait 1","Konsep Terkait 2"]}. ' +
+            '{"worth_saving":true,"topic_slug":"2_sampai_4_kata_snake_case","category":"TECH_RESEARCH|CODE_DEBUG|IDEA_SPARK|EVENT_TASK|PERSONAL_NOTE","title":"Judul Spesifik <=68 karakter","summary":"1-2 kalimat Bahasa Indonesia sehari-hari yang lugas langsung pada inti pembahasan (tanpa awalan Gayuh mempelajari atau Pengguna membahas)","key_points":["Poin mekanisme/konsep 1","Poin mekanisme/konsep 2"],"related_topics":["Konsep Terkait 1","Konsep Terkait 2"]}. ' +
             'Jika hanya basa-basi sepele atau murni pertanyaan cek memori yang belum ada isinya, kembalikan {"worth_saving":false}. Dilarang menyebut merek smartphone.',
         },
         {
@@ -2926,7 +3593,7 @@ export async function captureEpisodicConversation170(
       : ` [${fullDate}]`;
 
     const cleanTitle = `${qaPrefix}Memori Episodik (${wibDateIso}): ${String(parsed.title || slug).replace(PHONE_TOKEN_SCRUB_RE, "").trim()}`.slice(0, 138);
-    const cleanSummary = `${qaPrefix}${String(parsed.summary).replace(PHONE_TOKEN_SCRUB_RE, "").trim()}${bioContextStamp}`;
+    const cleanSummary = `${qaPrefix}${String(parsed.summary).replace(PHONE_TOKEN_SCRUB_RE, "").trim()}`;
     const traceId = hasQaTag ? `ep_qa_${Date.now()}_${slug.slice(0, 16)}` : `ep_${wibCompact}_${slug}`;
     const cHash = await sha256Hex142(`EP170:${traceId}`);
     const vecStr = await embed1024Str150(env, `${cleanTitle}. ${cleanSummary}`);
@@ -3034,41 +3701,38 @@ export async function composeHolisticProactiveCoach170(
   const topics = coach?.recentTopics || [];
   const topTopicHint = topics[0] ? ` (termasuk lanjutan "${topics[0].slice(0, 48)}")` : "";
 
-  let title = "";
-  let body = "";
-  let recommendedPrompt = "";
+  let stCoach: any = null;
+  let hsCoach: any = null;
+  try { stCoach = kvState ? JSON.parse(kvState) : null; } catch {}
+  try { hsCoach = kvHist ? JSON.parse(kvHist) : null; } catch {}
+  const recDaysCoach: Array<any> = Array.isArray(hsCoach?.recent_days) ? hsCoach.recent_days : [];
+  const latestRecCoach = recDaysCoach.length > 0 ? recDaysCoach[recDaysCoach.length - 1] : null;
+  const bedWibCoach = stCoach?.summary?.sleep_start_wib || latestRecCoach?.bedWib || null;
+  const wakeWibCoach = stCoach?.summary?.sleep_end_wib || latestRecCoach?.wakeWib || null;
+  const todaySlpCoach = typeof stCoach?.summary?.sleep_hours === "number" ? stCoach.summary.sleep_hours : (latestRecCoach?.sleepH ?? null);
+  const deepMinCoach = stCoach?.summary?.sleep_deep_min ?? latestRecCoach?.deepMin ?? null;
 
-  if (slot === "morning_focus") {
-    title = isUnfit
-      ? `Fokus Pagi (${dowName} · Kesiapan ${rdy}/100 · Tren Kurang Fit)`
-      : `Fokus Pagi (${dowName} · Kesiapan ${rdy}/100 · Siap Deep Work)`;
-    body = isUnfit
-      ? `Tren tidur 3 hari rata-rata ${coach?.avgSleep3d ?? "-"} jam (utang tidur ${coach?.sleepDebt7d ?? "-"}j). Manfaatkan jendela emas 08:00–11:00 WIB hanya untuk 1 pekerjaan fokus terpenting${topTopicHint}, geser tugas ringan/review ke siang, & batas kopi ${kopi} WIB.`
-      : `Kondisi fisik mendukung blok Deep Work 08:00–11:45 WIB${topTopicHint}. Eksekusi pekerjaan arsitektur/belajar terberat pagi ini sebelum energi turun sore nanti.`;
-    recommendedPrompt =
-      "Susun urutan prioritas fokus kerjaku pagi ini (08:00-11:30 WIB) dan pembagian beban sore berdasarkan tren kesiapan fisik serta topik proyek/belajar terakhirku.";
-  } else if (slot === "midday_pacing") {
-    title = `Transisi Siang (${dowName} · Kesiapan ${rdy}/100 · Batas Kopi ${kopi})`;
-    body = isUnfit
-      ? `Karena sedang tren utang tidur, turunkan beban kognitif siang-sore (13:00–16:00 WIB) ke review/dokumentasi ringan, jaga hidrasi, dan jangan minum kafein lewat pukul ${kopi} WIB.`
-      : `Evaluasi paruh hari: jaga ritme kerja sore tetap terukur, hidrasi cukup, dan patuhi batas akhir kafein pukul ${kopi} WIB.`;
-    recommendedPrompt =
-      "Evaluasi sisa beban kerja dan belajarku siang sampai sore ini agar tetap produktif tanpa mengganggu pemulihan tidur malam nanti.";
-  } else if (slot === "evening_wrap") {
-    title = `Penutup Kerja & Sore (${dowName} · Target Tidur ${tidur} WIB)`;
-    body = coach?.isTuesdayTennisDay
-      ? `Tutup beban kerja teknis sore ini. Hari ini Selasa: bila main tenis malam, batasi intensitas lonjakan & segera pendinginan karena histori Selasa mencatat tidur kerap di bawah 5 jam.`
-      : isUnfit
-      ? `Waktunya menutup pekerjaan berat hari ini. Hindari lembur malam dan pilih gerak ringan/peregangan agar utang tidur (${coach?.sleepDebt7d ?? "-"} jam) mulai terbayar menuju ${tidur} WIB.`
-      : `Tutup sesi kerja hari ini dengan rapi. Sesi olahraga zona 2 atau diskusi belajar santai aman dilakukan dengan target wind-down menuju ${tidur} WIB.`;
-    recommendedPrompt =
-      "Bantu aku merangkum penutupan kerja sore ini dan rekomendasi aktivitas malam yang aman sesuai tren pemulihanku.";
-  } else {
-    title = `Pemulihan Malam (${dowName} · Wind-Down Target ${tidur} WIB)`;
-    body = `Matikan beban kerja kognitif berat malam ini. Siapkan tidur menuju ${tidur} WIB untuk memulihkan HRV (${coach?.hrvToday ?? "-"} ms) dan kesiapan kerja fokus besok pagi pukul 08:00 WIB.`;
-    recommendedPrompt =
-      "Siapkan ringkasan singkat rencana fokus besok pagi supaya malam ini aku bisa langsung istirahat tenang.";
-  }
+  const humanBrief = composeRealisticIndonesianBrief182({
+    slot,
+    dowIdx: wibNow.getUTCDay(),
+    dowName,
+    readiness: rdy,
+    avgSleep3d: coach?.avgSleep3d ?? null,
+    todaySleepH: todaySlpCoach,
+    bedWib: bedWibCoach,
+    wakeWib: wakeWibCoach,
+    deepMin: deepMinCoach,
+    hrvToday: coach?.hrvToday ?? null,
+    hrvMedian: coach?.hrvMedian ?? null,
+    sleepDebt7d: coach?.sleepDebt7d ?? null,
+    batasKopiWib: kopi,
+    targetTidurWib: tidur,
+    isUnfit,
+    isTuesdayTennisDay: Boolean(coach?.isTuesdayTennisDay),
+  });
+  const title = humanBrief.title;
+  const body = humanBrief.body;
+  const recommendedPrompt = humanBrief.recommendedPrompt;
 
   let pushSent = 0;
   if (dispatchPush && rawPushCfg) {
@@ -3123,7 +3787,7 @@ export async function composeHolisticProactiveCoach170(
     metric_date: coach?.metricDate || wibNow.toISOString().slice(0, 10),
     title,
     body,
-    focus_window: coach?.focusWindowRecommendation || "08:00–11:00 WIB",
+    focus_window: humanBrief.focusWindow,
     recommended_chat_prompt: recommendedPrompt,
     active_topics: topics,
     push_sent: pushSent,
@@ -3401,7 +4065,7 @@ export async function runChatTurn150(
       .join("\n")
       .trim() || clean;
   }
-  const tts = clean.replace(/`{3,}[\s\S]*?`{3,}/g, " ").replace(/[#*_`>~|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
+  const tts = toSpokenIndonesianTts182(clean).slice(0, 550);
   const visualBlocks = synthesizeVisualBlocks150(clean);
   const latencyMs = Date.now() - t0;
 
@@ -3433,14 +4097,9 @@ export async function runChatTurn150(
    TTS_SENTENCE boundary detector, and instant AbortSignal BARGE_IN!)
    ========================================================================= */
 function sanitizeSpeechSentence160(s: string): string {
-  return s
-    .replace(/`{3,}[\s\S]*?`{3,}/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[#*_`>~|]/g, " ")
-    .replace(PHONE_TOKEN_SCRUB_RE, "")
-    .replace(OUTSIDE_LIB_SCRUB_RE, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  return toSpokenIndonesianTts182(
+    s.replace(PHONE_TOKEN_SCRUB_RE, "").replace(OUTSIDE_LIB_SCRUB_RE, "")
+  );
 }
 
 function popCompletedSentences160(buffer: string, emittedCount: number): { sentences: string[]; remainder: string } {
@@ -3853,7 +4512,7 @@ export async function streamChatTurn160(
   await recordWalletTelemetry160(env, res.usedModelId, res.promptTokens, res.cachedTokens, res.completionTokens);
 
   const clean = cleanOutput142(res.text, allowCode);
-  const tts = clean.replace(/`{3,}[\s\S]*?`{3,}/g, " ").replace(/[#*_`>~|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
+  const tts = toSpokenIndonesianTts182(clean).slice(0, 550);
   const visualBlocks = synthesizeVisualBlocks150(clean);
   const latencyMs = Date.now() - t0;
 
