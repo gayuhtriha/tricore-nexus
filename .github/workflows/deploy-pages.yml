@@ -21,6 +21,11 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Run Core Automated Unit Tests & <600-Line Modular Gate
+        run: |
+          node --test tests/foundation_wallet_v190.test.mjs
+          npx tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022 --types @cloudflare/workers-types --strict --skipLibCheck functions/v1/*.ts
+
       - name: Resolve Account ID and Deploy All 3 Cloudflare Edge Services (v1.6.0)
         env:
           CF_TOK_O: ${{ secrets.CLOUDFLARE_API_TOKEN }}

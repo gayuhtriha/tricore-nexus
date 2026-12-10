@@ -1,3 +1,4 @@
+import { defuddleCleanMarkdown190, defuddleHtmlToMarkdown190 } from "./engine/defuddle-web";
 import { wrapUntrustedDocument161 } from "./cognitive";
 import type { V142Env } from "./synapse-v142-engine";
 
@@ -81,42 +82,11 @@ function decodeHtmlEntities180(s: string): string {
 }
 
 function extractHtmlMetaAndText180(html: string): { title: string; description: string; bodyText: string } {
-  const titleMatch =
-    html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
-    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i) ||
-    html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const descMatch =
-    html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i) ||
-    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i) ||
-    html.match(/<meta[^>]+name=["'](?:twitter:description|description)["'][^>]+content=["']([^"']+)["']/i);
-
-  const igEmbedCaption =
-    html.match(/class=["']Caption["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ||
-    html.match(/"caption"\s*:\s*"((?:\\.|[^"\\]){12,2500})"/i)?.[1] ||
-    "";
-
-  const stripped = html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const decodedCaption = igEmbedCaption
-    ? decodeHtmlEntities180(
-        igEmbedCaption
-          .replace(/<br\s*\/?>/gi, "\n")
-          .replace(/<[^>]+>/g, " ")
-          .replace(/\\n/g, "\n")
-          .replace(/\\"/g, '"')
-      ).trim()
-    : "";
-
+  const d = defuddleHtmlToMarkdown190(html, 4200);
   return {
-    title: decodeHtmlEntities180(titleMatch?.[1] || "").trim().slice(0, 200),
-    description: decodeHtmlEntities180(descMatch?.[1] || "").trim().slice(0, 1200),
-    bodyText: [decodedCaption, decodeHtmlEntities180(stripped).slice(0, 4200)].filter(Boolean).join("\n\n"),
+    title: d.title,
+    description: d.description,
+    bodyText: d.markdown,
   };
 }
 
@@ -155,7 +125,7 @@ async function fetchViaJinaReader180(targetUrl: string, timeoutMs = 4600): Promi
   if (txt.length < 35 || /403 Forbidden|Robot Check|enable JavaScript to continue/i.test(txt.slice(0, 260))) {
     return "";
   }
-  return txt.slice(0, 6500);
+  return defuddleCleanMarkdown190(txt, 4200);
 }
 
 async function extractSingleUrl180(
@@ -396,8 +366,37 @@ async function extractSingleUrl180(
     }
   }
 
-  // 6. Universal Web / Docs / News / Blog via Jina Reader (r.jina.ai) + Direct HTML Fallback + Client Preview
-  const jinaMd = await fetchViaJinaReader180(urlStr, 4600);
+  // 6. Universal Web / Docs / News / Blog: Fast Direct Edge Defuddle Markdown FIRST (<5ms, 0 external hop), Jina Reader SPA Fallback
+  const directFast = await fetchWithTimeout180(urlStr, { headers: { Accept: "text/html,text/plain,*/*" } }, 3600);
+  if (directFast && directFast.ok) {
+    const cType = (directFast.headers.get("Content-Type") || "").toLowerCase();
+    const raw = await directFast.text();
+    if (cType.includes("json") || cType.includes("text/plain") || cType.includes("markdown")) {
+      return {
+        url: urlStr,
+        platform,
+        title: clientTitle || urlStr.slice(0, 140),
+        content: defuddleCleanMarkdown190(raw, 4400),
+        source_method: "direct_text_defuddle",
+      };
+    }
+    const defuddled = defuddleHtmlToMarkdown190(raw, 4200);
+    if (defuddled.markdown.length >= 140) {
+      return {
+        url: urlStr,
+        platform,
+        title: defuddled.title || clientTitle || urlStr.slice(0, 160),
+        author: defuddled.author || clientAuthor,
+        content: [defuddled.description, defuddled.markdown, clientBody ? `Catatan Klien:\n${clientBody}` : ""]
+          .filter(Boolean)
+          .join("\n\n")
+          .slice(0, 4600),
+        source_method: "defuddle_edge_markdown",
+      };
+    }
+  }
+
+  const jinaMd = await fetchViaJinaReader180(urlStr, 4400);
   if (jinaMd.length >= 45) {
     const firstTitle =
       jinaMd.match(/^Title:\s*(.+)$/m)?.[1]?.trim() ||

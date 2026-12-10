@@ -888,30 +888,15 @@ export async function compileOrSaveWikiPage180(
     `DAFTAR HALAMAN WIKI YANG SUDAH ADA DI BRANKAS (gunakan [[Judul Persis]] bila relevan, dan boleh menambah 1-2 [[Konsep Baru]]):\n` +
     existingTitles.map((t) => `- [[${t}]]`).join("\n");
 
+  // $0 Cloudflare Workers AI Llama 3.3 70B FIRST for Karpathy Wiki Compilation (0 Anthropic background drain!)
   let parsed: any = null;
-  const candidates = await getActiveCandidates142(env);
-  const fastCands = candidates.filter((c) => c.model_id === "gpt-6-luna" || c.model_id === "claude-haiku-5-5");
-
-  for (const cand of fastCands) {
-    const res = await callOneModel142(cand, sysPrompt, "", userPrompt, 950).catch(() => null);
-    if (res?.text) {
-      const m = res.text.match(/\{[\s\S]*\}/);
-      if (m) {
-        try {
-          parsed = JSON.parse(m[0]);
-          if (parsed?.markdown) break;
-        } catch {}
-      }
-    }
-  }
-
-  if (!parsed?.markdown) {
+  if (env.AI) {
     const aiRes: any = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
       messages: [
         { role: "system", content: sysPrompt },
         { role: "user", content: userPrompt },
       ],
-      max_tokens: 850,
+      max_tokens: 900,
       temperature: 0.2,
     }).catch(() => null);
     const rawTxt = String(aiRes?.response ?? aiRes?.choices?.[0]?.message?.content ?? "");
@@ -920,6 +905,22 @@ export async function compileOrSaveWikiPage180(
       try {
         parsed = JSON.parse(m[0]);
       } catch {}
+    }
+  }
+
+  if (!parsed?.markdown) {
+    const candidates = await getActiveCandidates142(env);
+    const lunaFallback = candidates.find((c) => c.model_id === "gpt-6-luna");
+    if (lunaFallback) {
+      const res = await callOneModel142(lunaFallback, sysPrompt, "", userPrompt, 900).catch(() => null);
+      if (res?.text) {
+        const m = res.text.match(/\{[\s\S]*\}/);
+        if (m) {
+          try {
+            parsed = JSON.parse(m[0]);
+          } catch {}
+        }
+      }
     }
   }
 
