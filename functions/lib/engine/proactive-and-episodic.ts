@@ -1,7 +1,5 @@
 import { composeRealisticIndonesianBrief182 } from "../humanizer-id-v182";
 import {
-  canonicalizeTopicKey150,
-  classifyDomain150,
   isQaProbeText160,
   sha256Hex142,
   stripAttachmentsAndHints150,
@@ -37,6 +35,7 @@ export async function captureEpisodicConversation170(
       env.NEXUS_KV.get("BIOLAB_HISTORY_SERIES").catch(() => null),
     ]);
     const coach = computeHolisticTrendAndWorkCoach170(kvState, kvHist, []);
+    const nowIso = new Date().toISOString();
     const wibNow = new Date(Date.now() + 7 * 3600_000);
     const wibDateIso = wibNow.toISOString().slice(0, 10);
     const wibCompact = wibDateIso.replace(/-/g, "");
@@ -68,8 +67,7 @@ export async function captureEpisodicConversation170(
             const jm = String(rawResp).trim().match(/\{[\s\S]*\}/);
             return jm ? JSON.parse(jm[0]) : null;
           })();
-    if (!parsed) return { captured: false };
-    if (!parsed?.worth_saving || !parsed?.summary) return { captured: false };
+    if (!parsed || !parsed?.worth_saving || !parsed?.summary) return { captured: false };
 
     const validCats = new Set(["TECH_RESEARCH", "CODE_DEBUG", "IDEA_SPARK", "EVENT_TASK", "PERSONAL_NOTE"]);
     const category = validCats.has(String(parsed.category)) ? String(parsed.category) : "TECH_RESEARCH";
@@ -79,10 +77,6 @@ export async function captureEpisodicConversation170(
       .replace(/_+/g, "_")
       .replace(/^_|_$/g, "")
       .slice(0, 38) || "diskusi_harian";
-
-    const bioContextStamp = coach
-      ? ` [Konteks saat diskusi (${fullDate}): Kesiapan ${coach.readinessToday}/100 Zona ${coach.zonaToday}, ${coach.trendBadge.split("(")[0]?.trim()}]`
-      : ` [${fullDate}]`;
 
     const cleanTitle = `${qaPrefix}Memori Episodik (${wibDateIso}): ${String(parsed.title || slug).replace(PHONE_TOKEN_SCRUB_RE, "").trim()}`.slice(0, 138);
     const cleanSummary = `${qaPrefix}${String(parsed.summary).replace(PHONE_TOKEN_SCRUB_RE, "").trim()}`;
@@ -110,11 +104,15 @@ export async function captureEpisodicConversation170(
           topic_key: `ep_${slug}`,
           topic_slug: slug,
           wib_date: wibDateIso,
+          full_date_label: fullDate,
+          valid_at: nowIso,
+          invalid_at: null,
+          superseded_by: null,
           surface,
           model: usedModel,
           readiness_at_turn: coach?.readinessToday ?? null,
           trend_at_turn: coach?.trendCode ?? null,
-          version: "1.8.0",
+          version: "2.0.0",
         },
         deliverable_manifest: [],
         r2_source_key: null,
@@ -149,6 +147,7 @@ export async function composeHolisticProactiveCoach170(
   focus_window: string;
   recommended_chat_prompt: string;
   active_topics: string[];
+  active_campaigns: string[];
   push_sent: number;
 }> {
   const [kvState, kvHist, recentNotes, rawPushCfg] = await Promise.all([
@@ -191,7 +190,7 @@ export async function composeHolisticProactiveCoach170(
   const kopi = coach?.batasKopiWib || "16:46";
   const tidur = coach?.targetTidurWib || "22:46";
   const topics = coach?.recentTopics || [];
-  const topTopicHint = topics[0] ? ` (termasuk lanjutan "${topics[0].slice(0, 48)}")` : "";
+  const activeCampaigns = coach?.activeCampaigns || [];
 
   let stCoach: any = null;
   let hsCoach: any = null;
@@ -221,6 +220,7 @@ export async function composeHolisticProactiveCoach170(
     targetTidurWib: tidur,
     isUnfit,
     isTuesdayTennisDay: Boolean(coach?.isTuesdayTennisDay),
+    activeCampaignLabel: activeCampaigns[0] || null,
   });
   const title = humanBrief.title;
   const body = humanBrief.body;
@@ -270,7 +270,7 @@ export async function composeHolisticProactiveCoach170(
 
   const payload = {
     id: `coach_${slot}_${coach?.metricDate || "today"}`,
-    version: "1.8.0",
+    version: "2.0.0",
     created_at: new Date().toISOString(),
     slot,
     trend_code: trendCode,
@@ -282,6 +282,7 @@ export async function composeHolisticProactiveCoach170(
     focus_window: humanBrief.focusWindow,
     recommended_chat_prompt: recommendedPrompt,
     active_topics: topics,
+    active_campaigns: activeCampaigns,
     push_sent: pushSent,
   };
 
@@ -299,7 +300,6 @@ export async function recordWorkingTurnKv150(
   assistantText: string,
   usedModel: string
 ): Promise<void> {
-  // Record turns including E2E QA probes (auto-cleaned by purgeQaProbes160)
   try {
     const primaryModel = usedModel.split("+")[0]?.trim() || usedModel;
     const prevRaw = await env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15");
@@ -316,4 +316,3 @@ export async function recordWorkingTurnKv150(
     ]);
   } catch {}
 }
-

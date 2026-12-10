@@ -1,23 +1,18 @@
-import { humanizeIndonesianProse182 } from "../humanizer-id-v182";
 import { detectAndroidActionIntents180 } from "../native-tools-v180";
 import {
   canonicalizeTopicKey150,
-  classifyDomain150,
   isQaProbeText160,
   normalizeScope150,
   sha256Hex142,
   stripAttachmentsAndHints150,
   type V142Env,
 } from "./core-types-crypto";
-import { embed1024Str150, sbDelete161, sbInsert142, sbSelect142, sbUpdate142 } from "./supabase-embed";
+import { embed1024Str150, sbInsert142, sbSelect142, sbUpdate142 } from "./supabase-embed";
 import { PHONE_TOKEN_SCRUB_RE, getActiveCandidates142, hasKuPossessive } from "./wallet-and-router";
 import { parseHabitMeta150 } from "./biolab-distiller";
 import { callOneModel142 } from "./provider-calls";
 import { encodeToonTable190 } from "./toon-and-compactor";
 
-/* =========================================================================
-   4-STAGE SELF-EVOLVING EPISTEMIC MEMORY LIFECYCLE ENGINE (v1.6.0)
-   ========================================================================= */
 const HYPOTHETICAL_GATE_RE =
   /^\s*(?:misal(?:nya|kan)?|seandainya|andai\s*kata|umpama(?:nya)?|anggap(?:lah)?|contoh(?:nya)?\s+kalau|kalau\s+misalnya|pura-pura)\b/i;
 
@@ -46,9 +41,10 @@ export async function runEpistemicMemoryLifecycle150(
 
   if (isPureDeleteLast) {
     const recentCutoffMs = Date.now() - 15 * 60_000;
+    const nowIso = new Date().toISOString();
     const [recentHabits, recentVault] = await Promise.all([
       sbSelect142<{ id: string; rule_statement: string; updated_at: string }>(env, "user_habits", "select=id,rule_statement,updated_at&active=eq.true&order=updated_at.desc&limit=6").catch(() => []),
-      sbSelect142<{ id: string; distilled_summary: string; created_at: string }>(env, "vault_items", "select=id,distilled_summary,created_at&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=6").catch(() => []),
+      sbSelect142<{ id: string; distilled_summary: string; structured_data: any; created_at: string }>(env, "vault_items", "select=id,distilled_summary,structured_data,created_at&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=6").catch(() => []),
     ]);
     const th = recentHabits.find(
       (h) => !String(h.rule_statement || "").includes("[PINNED]") && Date.parse(h.updated_at || "") >= recentCutoffMs
@@ -57,8 +53,13 @@ export async function runEpistemicMemoryLifecycle150(
       (v) => !String(v.distilled_summary || "").includes("[PINNED]") && Date.parse(v.created_at || "") >= recentCutoffMs
     );
     await Promise.allSettled([
-      th ? sbUpdate142(env, "user_habits", `id=eq.${th.id}`, { active: false, updated_at: new Date().toISOString() }) : Promise.resolve(),
-      tv ? sbUpdate142(env, "vault_items", `id=eq.${tv.id}`, { is_active: false }) : Promise.resolve(),
+      th ? sbUpdate142(env, "user_habits", `id=eq.${th.id}`, { active: false, updated_at: nowIso }) : Promise.resolve(),
+      tv
+        ? sbUpdate142(env, "vault_items", `id=eq.${tv.id}`, {
+            is_active: false,
+            structured_data: { ...(tv.structured_data || {}), invalid_at: nowIso },
+          })
+        : Promise.resolve(),
       env.NEXUS_KV.delete("OPTIMISTIC_RECENT_FACTS_V15"),
     ]);
     return { saved: true, opSummary: ["DELETE_LAST"], facts: [] };
@@ -120,6 +121,7 @@ export async function runEpistemicMemoryLifecycle150(
   ]);
 
   if (isTransientOneOff) {
+    const nowIso = new Date().toISOString();
     const dateIso = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
     const cleanEp = u.replace(PHONE_TOKEN_SCRUB_RE, "").trim();
     const vecStr = await embed1024Str150(env, `Catatan Episodik ${dateIso}. ${cleanEp}`);
@@ -134,7 +136,7 @@ export async function runEpistemicMemoryLifecycle150(
           category: "EVENT_TASK",
           title: `[Episodik ${dateIso}] Catatan Harian Sementara`,
           distilled_summary: cleanEp,
-          structured_data: { episodic_date: dateIso, temporary_episode: true },
+          structured_data: { episodic_date: dateIso, temporary_episode: true, valid_at: nowIso, invalid_at: null, superseded_by: null },
           deliverable_manifest: [],
           r2_source_key: null,
           content_hash: await sha256Hex142(`EP150:${dateIso}:${cleanEp}`),
@@ -148,7 +150,6 @@ export async function runEpistemicMemoryLifecycle150(
     return { saved: true, opSummary: ["EPISODIC_NOTE"], facts: [cleanEp] };
   }
 
-  // Zero-Anthropic Background Memory Curator: $0 Cloudflare Workers AI Llama 3.3 70B FIRST, GPT-6 Luna fallback only if Workers AI fails!
   const fallbackPaidCand = candidates.find((c) => c.model_id === "gpt-6-luna") || null;
 
   const compactExistingRows = existingHabits.slice(0, 18).map((h) => {
@@ -171,13 +172,12 @@ export async function runEpistemicMemoryLifecycle150(
   let ops: any[] = [];
   {
     const sys = [
-      "Kamu adalah Mesin Kurasi, Klasifikasi & Validasi Memori Vektor Otonom v1.6.0.",
+      "Kamu adalah Mesin Kurasi, Klasifikasi & Validasi Memori Bi-Temporal Otonom v2.0.0.",
       "1. Ekstrak semua fakta kehidupan nyata yang diceritakan langsung oleh PENGGUNA (meski disampaikan santai sambil bertanya tanpa kata simpan/catat): jadwal kerja, rutinitas harian, jadwal berkendara motor/komuter, pasangan/pacar/keluarga, hobi, kebiasaan tidur/ngopi/olahraga, alergi, target belajar/proyek, anggaran, atau perintah hapus. Abaikan murni bagian kalimat tanya, ambil fakta deklaratifnya saja.",
       "2. KLASIFIKASI 6 DOMAIN WAJIB: GLOBAL (jadwal kerja/rutin/keluarga/umum), BIOLAB (kesehatan/tidur/olahraga/alergi), SYSTEM_ARCH (kode/proyek/server), FINANCE (anggaran/gaji/biaya), CONTENT (kreatif/video), VISUAL_CALIBRATION (tema/UI).",
-      "3. PARTIAL_UPDATE & KOREKSI/RALAT CERDAS: Jika pengguna meralat/mengoreksi fakta sebelumnya (misal 'ralat, bukan X tapi Y' atau mengubah sebagian jadwal/aturan), gunakan op \"PARTIAL_UPDATE\" dengan \"target_id\" fakta lama yang relevan dan tulis \"fact_text\" bersih yang sudah diperbaiki (tanpa menyimpan bagian yang salah)!",
+      "3. PARTIAL_UPDATE & KOREKSI/RALAT CERDAS: Jika pengguna meralat/mengoreksi fakta sebelumnya (misal 'ralat, bukan X tapi Y' atau mengubah sebagian jadwal/aturan), gunakan op \"PARTIAL_UPDATE\" dengan \"target_id\" fakta lama yang relevan dan tulis \"fact_text\" bersih yang sudah diperbaiki!",
       "4. CORROBORATE: Jika pengguna menyampaikan fakta yang isinya persis sama tanpa detail baru, gunakan op \"CORROBORATE\" dengan \"target_id\" fakta lama.",
-      "5. DELETE_TOPIC: Jika pengguna meminta menghapus/melupakan catatan atau topik tertentu, gunakan op \"DELETE_TOPIC\" dengan \"target_id\" (bila ada di EXISTING_HABITS) dan 1-3 kata kunci spesifik di \"topic_keywords\" (misal [\"kalimantan\"] atau [\"headset\"]).",
-      "6. TANGKAP SEMUA FAKTA BARU: Jangan kembalikan NOOP apabila pengguna sedang memberi tahu fakta/kebiasaan/aturan/preferensi/konteks proyek/nama/rutinitas (termasuk kebiasaan melepas jam tangan pintar, kondisi baterai, peralatan, aktivitas harian, dsb.)!",
+      "5. DELETE_TOPIC: Jika pengguna meminta menghapus/melupakan catatan atau topik tertentu, gunakan op \"DELETE_TOPIC\" dengan \"target_id\" (bila ada di EXISTING_HABITS) dan 1-3 kata kunci spesifik di \"topic_keywords\".",
       "6. Tulis fact_text secara lugas dan alami seperti catatan pribadi sehari-hari (JANGAN memakai awalan kaku laporan pihak ketiga seperti 'Pengguna memiliki kebiasaan...' atau 'Gayuh merupakan...'). Dilarang menyertakan merek/tipe smartphone atau kalimat pengandaian.",
       "Balas HANYA JSON murni: {\"operations\":[{\"op\":\"ADD\",\"topic_key\":\"jadwal_kerja_rutin\",\"domain_scope\":\"GLOBAL\",\"title\":\"Jadwal Kerja Rutin\",\"fact_text\":\"...\",\"target_id\":null,\"topic_keywords\":[],\"confidence\":0.96}]} atau {\"operations\":[{\"op\":\"NOOP\"}]}",
     ].join("\n");
@@ -200,8 +200,7 @@ export async function runEpistemicMemoryLifecycle150(
       rawTxt = rawRes?.text || "";
     }
     if (rawTxt) {
-      const rawRes = { text: rawTxt };
-      const m = rawRes.text.match(/\{[\s\S]*\}/);
+      const m = rawTxt.match(/\{[\s\S]*\}/);
       if (m) {
         try {
           const parsed = JSON.parse(m[0]);
@@ -229,6 +228,7 @@ export async function runEpistemicMemoryLifecycle150(
     ];
   }
 
+  const nowIso = new Date().toISOString();
   const savedFacts: string[] = [];
   const opSummary: string[] = [];
   const optimisticBatch: Array<{ topicKey: string; scope: string; fact: string; ts: number }> = [];
@@ -265,13 +265,16 @@ export async function runEpistemicMemoryLifecycle150(
         const matchId = item?.target_id && String(h.id) === String(item.target_id);
         const matchKw = kws.length > 0 && kws.some((kw: string) => meta.cleanFact.toLowerCase().includes(kw));
         if (matchId || matchKw) {
-          await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
+          await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: nowIso }).catch(() => {});
         }
       }
       for (const v of existingVaultNotes) {
         const lowV = `${v.title} ${v.distilled_summary}`.toLowerCase();
         if (kws.length > 0 && kws.some((kw: string) => lowV.includes(kw))) {
-          await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
+          await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, {
+            is_active: false,
+            structured_data: { ...(v.structured_data || {}), invalid_at: nowIso },
+          }).catch(() => {});
         }
       }
       if (kws.length > 0) {
@@ -311,7 +314,7 @@ export async function runEpistemicMemoryLifecycle150(
         await sbUpdate142(env, "user_habits", `id=eq.${targetH.id}`, {
           rule_statement: `${prefix} ${meta.cleanFact}`,
           confidence: nextConf,
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         }).catch(() => {});
         opSummary.push(`CORROBORATE:${canonTopic}:v${nextVer}`);
         savedFacts.push(meta.cleanFact);
@@ -344,9 +347,6 @@ export async function runEpistemicMemoryLifecycle150(
     const highestOldConf = matchingOldHabits.reduce((mx, h) => Math.max(mx, Number(h.confidence) || 0.9), 0);
     const maxOldVersion = matchingOldHabits.reduce((mx, h) => Math.max(mx, parseHabitMeta150(h.rule_statement).version), 0);
 
-    if (matchingOldHabits.length > 0 && sourceType === "voice" && !explicitCommit && anyOldPinned && op !== "PARTIAL_UPDATE") {
-      continue;
-    }
     if (anyOldPinned && !explicitCommit && op !== "PARTIAL_UPDATE") {
       continue;
     }
@@ -357,7 +357,7 @@ export async function runEpistemicMemoryLifecycle150(
     const preservePin = !hasProbeMarker && (anyOldPinned || rawPrompt.includes("[PINNED]"));
 
     for (const oldH of matchingOldHabits) {
-      await sbUpdate142(env, "user_habits", `id=eq.${oldH.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
+      await sbUpdate142(env, "user_habits", `id=eq.${oldH.id}`, { active: false, updated_at: nowIso }).catch(() => {});
     }
 
     const finalRuleStmt = `${preservePin ? "[PINNED] " : ""}[topik:${topicKey}] [v${nextVersion}] ${rawFact}`;
@@ -366,7 +366,7 @@ export async function runEpistemicMemoryLifecycle150(
       rule_statement: finalRuleStmt,
       confidence: nextConf,
       active: true,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     }).catch(() => {});
 
     const vecStr = await embed1024Str150(env, `[${scope}] ${title}. ${rawFact}`);
@@ -388,6 +388,9 @@ export async function runEpistemicMemoryLifecycle150(
             version: nextVersion,
             confidence: nextConf,
             global_sovereign_memory: true,
+            valid_at: nowIso,
+            invalid_at: null,
+            superseded_by: null,
           },
           deliverable_manifest: [],
           r2_source_key: null,
@@ -401,6 +404,7 @@ export async function runEpistemicMemoryLifecycle150(
       newVaultId = insV?.[0]?.id || null;
     }
 
+    // Bi-Temporal Graphiti retirement: stamp invalid_at + superseded_by inside structured_data without losing audit lineage
     for (const oldV of existingVaultNotes) {
       if (newVaultId && oldV.id === newVaultId) continue;
       if (hasProbeMarker && !isQaProbeText160(oldV.distilled_summary) && !isQaProbeText160(oldV.title)) continue;
@@ -410,7 +414,12 @@ export async function runEpistemicMemoryLifecycle150(
       if (oldVCanon === topicKey || (oldV.title && oldV.title.toLowerCase() === title.toLowerCase())) {
         await sbUpdate142(env, "vault_items", `id=eq.${oldV.id}`, {
           is_active: false,
-          ...(newVaultId ? { superseded_by: newVaultId } : {}),
+          structured_data: {
+            ...(oldV.structured_data || {}),
+            valid_at: oldV.structured_data?.valid_at || null,
+            invalid_at: nowIso,
+            superseded_by: newVaultId,
+          },
         }).catch(() => {});
       }
     }
@@ -433,7 +442,3 @@ export async function runEpistemicMemoryLifecycle150(
 
   return { saved: savedFacts.length > 0, opSummary, facts: savedFacts };
 }
-
-/* =========================================================================
-   MULTI-TAG QA PROBE CLEANER & AUTONOMOUS VAULT COMPACTOR (SRV-FEAT-05)
-   ========================================================================= */

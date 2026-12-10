@@ -1,6 +1,6 @@
 import { ingestClassifiedBiolabEcosystem182, type ClassifiedBiolabIngestSummary182 } from "../biolab-classified-memory-v182";
 import { sha256Hex142, type V142Env } from "./core-types-crypto";
-import { embedBatch1024Strings170, sbDelete161, sbInsert142, sbSelect142 } from "./supabase-embed";
+import { embedBatch1024Strings170, sbInsert142 } from "./supabase-embed";
 import { axisMinToClock181, bedClockToEveningAxisMin181, buildDailyHealthVectorNarrative170, extractSnapshotModulesDigest161, formatWibClockFromIso181, parseClinicalFlagsMeta181 } from "./biolab-narrative";
 import { medianNum } from "./biolab-distiller";
 
@@ -177,7 +177,6 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
 
   const compactStr = typeof snap.dailyHistoryCompact === "string" ? snap.dailyHistoryCompact : "";
   const compactRows: Array<Record<string, any>> = [];
-
   for (const rawLine of compactStr.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("TANGGAL|")) continue;
@@ -383,7 +382,6 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
     }
   }
 
-  // Hydrate BIOLAB_STATE.summary with today's WIB sleep window & stages
   if (liveState && liveState.metric_date) {
     const smLive = sleepByDate.get(String(liveState.metric_date));
     if (smLive) {
@@ -409,7 +407,6 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
     }
   }
 
-  // Ingest Taxonomies 2, 3, 4, 5 (Sport Biomechanics Vectors + 3 Wiki Taxonomy Nodes + Canonical Habits + BIOLAB_SCIENCE_MASTER)
   const classifiedSummary = await ingestClassifiedBiolabEcosystem182(
     env,
     snap,
@@ -447,11 +444,11 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
     monthly_aggregates: Array.isArray(snap.monthlyAggregates) ? snap.monthlyAggregates : [],
     recent_days: compactRows.slice(-14),
     snapshot_modules: extractSnapshotModulesDigest161(snap),
+    move_iq_motor_commute: fr965Payload?.move_iq_motor_commute || null,
     science_master_inline: sciMasterObj,
   };
   await env.NEXUS_KV.put("BIOLAB_HISTORY_SERIES", JSON.stringify(seriesMeta));
 
-  // Taxonomy 1: BIOLAB_DAILY_CHRONOLOGY (`biovec_YYYY-MM-DD`)
   let vectorizedDays = 0;
   const compactByDate = new Map(compactRows.map((cr) => [String(cr.date), cr]));
   const BATCH_SZ = 25;
@@ -548,4 +545,3 @@ export async function backfillBiolabHistoryFromR2_160(env: V142Env): Promise<{
     classified_ecosystem: classifiedSummary,
   };
 }
-

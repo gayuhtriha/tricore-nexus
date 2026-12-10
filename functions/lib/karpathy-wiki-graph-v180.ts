@@ -1,12 +1,9 @@
 import {
   callOneModel142,
-  canonicalizeTopicKey150,
   computeHolisticTrendAndWorkCoach170,
   embed1024Str150,
-  formatIndonesianDateLabel170,
   getActiveCandidates142,
   isQaProbeText160,
-  normalizeScope150,
   parseHabitMeta150,
   sbInsert142,
   sbSelect142,
@@ -14,6 +11,7 @@ import {
   sha256Hex142,
   type V142Env,
 } from "./synapse-v142-engine";
+import { buildObsidianCanvasAndBaseFiles200 } from "./obsidian-canvas-bases-v200";
 
 export type WikiClusterId =
   | "ILMU_TEKNIS"
@@ -58,11 +56,11 @@ export interface ObsidianExtraFile180 {
 const PHONE_SCRUB_LOCAL_RE = /\b(?:iqoo|vivo\s*iqoo|z9x|iqoo\s*z9\w*)\b/gi;
 
 const CLUSTER_META: Record<WikiClusterId, { label: string; tag: string; obsidianRgb: number }> = {
-  ILMU_TEKNIS: { label: "Ilmu & Riset Teknis", tag: "ilmu-teknis", obsidianRgb: 3718648 }, // #38BDF8
-  PROYEK_ARSITEKTUR: { label: "Proyek & Arsitektur", tag: "proyek-arsitektur", obsidianRgb: 10979578 }, // #A78BFA
-  PROFIL_RUTINITAS: { label: "Profil & Rutinitas Kerja", tag: "profil-rutinitas", obsidianRgb: 16564004 }, // #FBBF24
-  FISIOLOGI_KESEHATAN: { label: "Fisiologi & Pemulihan", tag: "fisiologi-kesehatan", obsidianRgb: 3462553 }, // #34D399
-  IDE_STRATEGI: { label: "Ide & Strategi", tag: "ide-strategi", obsidianRgb: 16478597 }, // #FB7185
+  ILMU_TEKNIS: { label: "Ilmu & Riset Teknis", tag: "ilmu-teknis", obsidianRgb: 3718648 },
+  PROYEK_ARSITEKTUR: { label: "Proyek & Arsitektur", tag: "proyek-arsitektur", obsidianRgb: 10979578 },
+  PROFIL_RUTINITAS: { label: "Profil & Rutinitas Kerja", tag: "profil-rutinitas", obsidianRgb: 16564004 },
+  FISIOLOGI_KESEHATAN: { label: "Fisiologi & Pemulihan", tag: "fisiologi-kesehatan", obsidianRgb: 3462553 },
+  IDE_STRATEGI: { label: "Ide & Strategi", tag: "ide-strategi", obsidianRgb: 16478597 },
 };
 
 function sanitizeObsidianTitle(raw: string): string {
@@ -142,6 +140,13 @@ function mapHabitTopicToTitle(topicKey: string, scope: string, cleanFact: string
       tags: ["jadwal-kerja", "deep-work", "rutinitas"],
     };
   }
+  if (topicKey === "ritme_desain_dan_puncak_kampanye" || /\b(puncak\s+kampanye|double\s+date|payday)\b/.test(low)) {
+    return {
+      title: "Ritme Desain Kantor dan Kalender Puncak Kampanye",
+      cluster: "PROFIL_RUTINITAS",
+      tags: ["ritme-desain", "payday-25", "double-date", "hari-besar"],
+    };
+  }
   if (topicKey === "kebiasaan_lepas_jam_sensor" || /\b(lepas\s+jam|off-wrist|peringatan\s+baterai)\b/.test(low)) {
     return {
       title: "Pola Sensor Jam dan Kebiasaan Off-Wrist",
@@ -149,11 +154,18 @@ function mapHabitTopicToTitle(topicKey: string, scope: string, cleanFact: string
       tags: ["sensor-detak", "off-wrist", "validasi-data"],
     };
   }
-  if (topicKey === "rutinitas_berkendara_komuter" || /\b(pulang\s+kerja|keluar\s+rumah|kontinuitas\s+data)\b/.test(low)) {
+  if (topicKey === "rutinitas_berkendara_komuter" || /\b(pulang\s+kerja|keluar\s+rumah|berkendara\s+motor|move\s+iq)\b/.test(low)) {
     return {
-      title: "Rutinitas Mobilitas dan Kontinuitas Heart Rate",
+      title: "Rutinitas Mobilitas Motor dan Kontinuitas Heart Rate",
       cluster: "PROFIL_RUTINITAS",
-      tags: ["mobilitas", "heart-rate", "rutinitas-harian"],
+      tags: ["berkendara-motor", "move-iq", "rutinitas-harian"],
+    };
+  }
+  if (topicKey === "batas_jam_ngoprek_malam_dan_gaya_ringkas") {
+    return {
+      title: "Batas Ngoprek Malam dan Gaya Komunikasi Ringkas",
+      cluster: "PROYEK_ARSITEKTUR",
+      tags: ["wind-down-malam", "gaya-komunikasi", "fokus"],
     };
   }
   if (/\b(serverless|cloudflare|supabase|free-tier|vendor\s+lock-in|r2|pgvector)\b/.test(low) || scope === "SYSTEM_ARCH") {
@@ -164,8 +176,11 @@ function mapHabitTopicToTitle(topicKey: string, scope: string, cleanFact: string
     };
   }
   if (scope === "BIOLAB") {
+    const readableBio = topicKey
+      ? topicKey.split("_").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
+      : "Kebiasaan Fisiologi Pribadi";
     return {
-      title: sanitizeObsidianTitle(topicKey.replace(/_/g, " ")) || "Kebiasaan Fisiologi Pribadi",
+      title: sanitizeObsidianTitle(readableBio) || "Kebiasaan Fisiologi Pribadi",
       cluster: "FISIOLOGI_KESEHATAN",
       tags: ["fisiologi", "kebiasaan"],
     };
@@ -196,7 +211,7 @@ function mapCategoryToCluster(category: string, title: string, summary: string):
   if (c === "IDEA_SPARK" || /\b(strategi|roadmap|ide|produk|monetisasi|konten)\b/.test(low)) {
     return "IDE_STRATEGI";
   }
-  if (c === "PERSONAL_NOTE" && /\b(jadwal|rutin|rumah|kerja|hobi)\b/.test(low)) {
+  if (c === "PERSONAL_NOTE" && /\b(jadwal|rutin|rumah|kerja|hobi|desain|kampanye)\b/.test(low)) {
     return "PROFIL_RUTINITAS";
   }
   return "ILMU_TEKNIS";
@@ -232,6 +247,8 @@ export async function buildKarpathyWikiGraph180(
     wikilink_edges: number;
     semantic_edges: number;
     daily_health_files: number;
+    obsidian_canvas_included: boolean;
+    obsidian_base_included: boolean;
   };
   clusters: Array<{ id: WikiClusterId; label: string; count: number }>;
   nodes: WikiGraphNode180[];
@@ -344,27 +361,25 @@ export async function buildKarpathyWikiGraph180(
     });
   };
 
-  // 1. Central Sovereign Hub Node (Karpathy LLM Wiki MOC Anchor)
   registerDraft(
     "Ekosistem Sovereign AI dan Second Brain",
     "PROYEK_ARSITEKTUR",
     ["second-brain", "karpathy-wiki", "multi-agent", "nexus-synapse"],
-    "Peta induk arsitektur memori bersama lintas-model (Claude 5.5, GPT-6, Gemini 2.5), pembelajaran teknis, dan korelasi fisiologi harian.",
+    "Peta induk arsitektur memori bi-temporal bersama lintas-model (Claude 5.5, GPT-6, Gemini 2.5), ritme kerja desain, dan korelasi fisiologi harian.",
     [
       "# Ekosistem Sovereign AI dan Second Brain",
       "",
-      "Halaman ini merupakan simpul pusat (*Map of Content*) dari **Brankas Memori Hibrida & Karpathy LLM Wiki** yang menyatukan seluruh pengetahuan teknis, keputusan proyek, rutinitas kerja, dan sinyal fisiologi harian secara lintas-model.",
+      "Halaman ini merupakan simpul pusat (*Map of Content*) dari **Brankas Memori Bi-Temporal & Karpathy LLM Wiki** yang menyatukan pengetahuan teknis, keputusan proyek, ritme desain kantor, dan sinyal fisiologi harian secara lintas-model.",
       "",
       "## Pilar Arsitektur Inti",
-      "- **Otak Multi-Agent Asimetris**: Menggabungkan penalaran mendalam, kurator memori otomatis, serta mesin suara neural lokal bebas biaya token.",
-      "- ** Fondasi Infrastruktur**: Berdiri di atas [[Prinsip Arsitektur Serverless Free-Tier]] menggunakan Cloudflare Pages, Workers AI `bge-m3`, R2, KV, dan Supabase `pgvector`.",
-      "- **Sinkronisasi Kinerja & Tubuh**: Mengorelasikan [[Jadwal Kerja dan Jendela Fokus Pagi]] dengan [[Tren Fisiologi dan Pemulihan Tidur]] serta validasi [[Pola Sensor Jam dan Kebiasaan Off-Wrist]].",
+      "- **Otak Multi-Agent Hemat Kuota**: Menggabungkan 1-Hop Graph Traversal RAG, kompresi TOON, serta kurator Workers AI dan suara neural lokal bebas biaya token.",
+      "- **Fondasi Infrastruktur**: Berdiri di atas [[Prinsip Arsitektur Serverless Free-Tier]] menggunakan Cloudflare Pages, Workers AI `bge-m3`, R2, KV, dan Supabase `pgvector`.",
+      "- **Sinkronisasi Kinerja & Tubuh**: Mengorelasikan [[Jadwal Kerja dan Jendela Fokus Pagi]] serta [[Ritme Desain Kantor dan Kalender Puncak Kampanye]] dengan [[Tren Fisiologi dan Pemulihan Tidur]].",
     ].join("\n"),
     nowIso,
     { pinned: true, editable: false, forceId: "ekosistem-sovereign-ai" }
   );
 
-  // 2. Canonical Profile & Habit Wiki Pages
   for (const h of habitsRaw) {
     const raw = String(h.rule_statement || "");
     if (!includeQaProbes && isQaProbeText160(raw)) continue;
@@ -397,7 +412,6 @@ export async function buildKarpathyWikiGraph180(
     });
   }
 
-  // 3. Synthesized Physiology & Cognitive Pacing Wiki Node (Summarizing 83+ Vectorized Days)
   if (coach || bioVecRows.length > 0) {
     const rScore = coach?.readinessToday ?? 70;
     const zona = coach?.zonaToday ?? "Kuning";
@@ -405,7 +419,7 @@ export async function buildKarpathyWikiGraph180(
     const debt7d = coach?.sleepDebt7d ?? 5.0;
     const hrvToday = coach?.hrvToday ?? 55;
     const hrvBase = coach?.hrvMedian ?? 75;
-    const focusWin = coach?.focusWindowRecommendation ?? "08.00–11.00 WIB";
+    const focusWin = coach?.focusWindowRecommendation ?? "08.00–11.30 WIB";
 
     let stParsed: any = null;
     let hsParsed: any = null;
@@ -440,15 +454,15 @@ export async function buildKarpathyWikiGraph180(
         : []),
       `- **Rekam Vektor Harian Terindeks**: **${bioVecRows.length} hari** riwayat biometrik tersimpan di brankas vektor, tertaut ke [[Arsitektur Tidur dan Tebing Sirkadian]], [[Profil Performa Atletik dan Biomekanika FR965]], dan [[Pola Korelasi Fisiologi Terbukti]]`,
       "",
-      "## Korelasi terhadap Strategi Kerja",
-      `- Jendela kerja kognitif berat (*deep architecture & coding*) diprioritaskan pada **${focusWin}** mengikuti [[Jadwal Kerja dan Jendela Fokus Pagi]].`,
-      `- Pembacaan sensor yang kosong pada sore atau malam hari diverifikasi terhadap [[Pola Sensor Jam dan Kebiasaan Off-Wrist]] dan [[Rutinitas Mobilitas dan Kontinuitas Heart Rate]] agar tidak salah ditafsirkan sebagai anomali fisiologis.`,
+      "## Korelasi terhadap Strategi Kerja Desain",
+      `- Fokus pekerjaan utama desain diprioritaskan pada **${focusWin}** mengikuti [[Jadwal Kerja dan Jendela Fokus Pagi]] dan [[Ritme Desain Kantor dan Kalender Puncak Kampanye]].`,
+      `- Aktivitas komuter motor diverifikasi otomatis lewat [[Rutinitas Mobilitas Motor dan Kontinuitas Heart Rate]] dengan 0 beban kardio.`,
     ].join("\n");
 
     registerDraft(
       "Tren Fisiologi dan Pemulihan Tidur",
       "FISIOLOGI_KESEHATAN",
-      ["kesiapan-tubuh", "hrv", "utang-tidur", "biolab-83h"],
+      ["kesiapan-tubuh", "hrv", "utang-tidur", "biolab"],
       `Sintesis ${bioVecRows.length} hari metrik fisiologi: Kesiapan ${rScore}/100 (Zona ${zona}), HRV ${hrvToday} ms, rata-rata tidur 3 hari ${avgSleep3d} jam.`,
       bioMd,
       nowIso,
@@ -456,12 +470,10 @@ export async function buildKarpathyWikiGraph180(
     );
   }
 
-  // 4. Knowledge, Research, Engineering & User-Authored Wiki Nodes from vault_items
   for (const v of vaultRaw) {
     const rawTitle = String(v.title || "");
     const rawSum = String(v.distilled_summary || "");
     if (!includeQaProbes && (isQaProbeText160(rawTitle) || isQaProbeText160(rawSum))) continue;
-    // Skip duplicate raw habit mirrors if canonical habit node already covers the exact topic_key
     if (v.structured_data?.global_sovereign_memory && !v.structured_data?.wiki_page) continue;
     if (v.structured_data?.memory_taxonomy === "BIOLAB_SPORT_BIOMECHANICS" && !v.structured_data?.wiki_page) continue;
 
@@ -511,7 +523,6 @@ export async function buildKarpathyWikiGraph180(
     });
   }
 
-  // 5. Build 3-Signal Constellation Edges (Explicit [[Wikilinks]] + 1024-d Vector Cosine + Concept Bridges)
   const edgeMap = new Map<string, WikiGraphEdge180>();
   const addEdge = (aId: string, bId: string, kind: "wikilink" | "semantic" | "concept", weight: number, label: string) => {
     if (!aId || !bId || aId === bId) return;
@@ -523,13 +534,11 @@ export async function buildKarpathyWikiGraph180(
     }
   };
 
-  // Signal A: Explicit [[Wikilinks]] inside Markdown
   for (const d of drafts) {
     for (const targetTitle of d.rawLinks) {
       const lowT = targetTitle.toLowerCase();
       let targetId = titleToId.get(lowT) || null;
       if (!targetId) {
-        // Fuzzy title containment match
         const fuzzy = drafts.find(
           (cand) =>
             cand.node.id !== d.node.id &&
@@ -543,7 +552,6 @@ export async function buildKarpathyWikiGraph180(
     }
   }
 
-  // Signal B: 1024-d bge-m3 Semantic Cosine Similarity (top-2 strongest neighbors >= 0.60)
   for (let i = 0; i < drafts.length; i++) {
     const di = drafts[i]!;
     if (!di.vec) continue;
@@ -561,7 +569,6 @@ export async function buildKarpathyWikiGraph180(
       .forEach((m) => addEdge(di.node.id, m.id, "semantic", m.sim, `vektor ${Math.round(m.sim * 100)}%`));
   }
 
-  // Signal C: Concept Token Overlap & Orphan Prevention to Cluster Anchor / Sovereign Hub
   const hubId = drafts[0]?.node.id || "";
   const clusterAnchor = new Map<WikiClusterId, string>();
   for (const d of drafts) {
@@ -594,7 +601,6 @@ export async function buildKarpathyWikiGraph180(
     }
   }
 
-  // Ensure every node has at least 1 edge into its cluster anchor or central hub
   for (const d of drafts) {
     const hasAny = Array.from(edgeMap.values()).some((e) => e.source === d.node.id || e.target === d.node.id);
     if (!hasAny && d.node.id !== hubId) {
@@ -620,7 +626,6 @@ export async function buildKarpathyWikiGraph180(
     const allConnectedTitles = Array.from(new Set([...n.outbound_links, ...n.inbound_links]));
     n.degree = allConnectedTitles.length;
 
-    // Ensure Obsidian export file has YAML frontmatter + clickable [[Wikilinks]] matching exact vault filenames!
     const existingInlineLinks = extractExplicitWikilinks(n.markdown).map((x) => x.toLowerCase());
     const missingWikiFooterLinks = allConnectedTitles.filter((t) => !existingInlineLinks.includes(t.toLowerCase()));
     const footerBlock =
@@ -644,7 +649,6 @@ export async function buildKarpathyWikiGraph180(
     n.obsidian_markdown = `${yamlFrontmatter}${n.markdown}\n`;
   }
 
-  // 6. Generate Karpathy Spec Root Files: index.md, log.md, AGENTS.md, .obsidian/graph.json & Daily Health Logs
   const clusterSummary = (Object.keys(CLUSTER_META) as WikiClusterId[]).map((cid) => ({
     id: cid,
     label: CLUSTER_META[cid].label,
@@ -686,17 +690,15 @@ export async function buildKarpathyWikiGraph180(
   const agentsMarkdown = [
     "# AGENTS.md — Konvensi Karpathy LLM Wiki (Nexus Synapse Sovereign Vault)",
     "",
-    "Brankas Markdown ini disinkronkan otomatis dari **TriCore Nexus v1.8.0** dan **Nexus Synapse Android v1.3.0**.",
+    "Brankas Markdown ini disinkronkan otomatis dari **TriCore Nexus v2.0.0** dan **Nexus Synapse Android v1.4.1**.",
     "",
     "## Struktur Direktori",
     "- `index.md` — Katalog utama (*Map of Content*) seluruh klaster pengetahuan, proyek, dan fisiologi.",
+    "- `Konstelasi.canvas` — Papan spasial **Obsidian JSON Canvas 1.0** berisi pengelompokan klaster dan panah relasi antar-simpul.",
+    "- `Brankas.base` — Tampilan database **Obsidian Bases YAML** untuk menyaring catatan Wiki dan kronologi kesehatan harian.",
     "- `log.md` — Jejak kronologis pembaruan dan kompilasi halaman pengetahuan.",
     "- `wiki/` — Halaman-halaman konsep, riset teknis, arsitektur proyek, dan aturan kanon yang saling tertaut via `[[Judul Halaman]]`.",
     "- `kesehatan-harian/` — Arsip metrik biometrik harian terindeks yang tertaut ke [[Tren Fisiologi dan Pemulihan Tidur]].",
-    "",
-    "## Aturan Pemeliharaan Agen AI (Claude Code / Cursor / Obsidian)",
-    "1. Pertahankan format tautan internal `[[Judul Halaman]]` agar peta konstelasi tetap utuh.",
-    "2. Saat memperbarui fakta yang berubah, revisi halaman kanon terkait alih-alih menumpuk duplikat mentah.",
     "",
   ].join("\n");
 
@@ -728,7 +730,10 @@ export async function buildKarpathyWikiGraph180(
     2
   );
 
-  const extraFiles: ObsidianExtraFile180[] = bioVecRows.slice(0, 45).map((bv) => {
+  const finalNodes = drafts.map((d) => d.node);
+  const canvasAndBaseFiles = buildObsidianCanvasAndBaseFiles200(finalNodes, edges);
+
+  const dailyHealthFiles: ObsidianExtraFile180[] = bioVecRows.slice(0, 45).map((bv) => {
     const mDate = String(bv.structured_data?.metric_date || bv.trace_id.replace("biovec_", "")).slice(0, 10);
     return {
       path: `kesehatan-harian/${mDate}.md`,
@@ -745,28 +750,31 @@ export async function buildKarpathyWikiGraph180(
         "## Tautan Konstelasi",
         "- [[Tren Fisiologi dan Pemulihan Tidur]]",
         "- [[Jadwal Kerja dan Jendela Fokus Pagi]]",
-        "- [[Pola Sensor Jam dan Kebiasaan Off-Wrist]]",
+        "- [[Rutinitas Mobilitas Motor dan Kontinuitas Heart Rate]]",
         "",
       ].join("\n"),
     };
   });
 
+  const extraFiles: ObsidianExtraFile180[] = [...canvasAndBaseFiles, ...dailyHealthFiles];
   const wikilinkEdgesCount = edges.filter((e) => e.kind === "wikilink").length;
   const semanticEdgesCount = edges.filter((e) => e.kind !== "wikilink").length;
 
   return {
     ok: true,
-    version: "1.8.2",
+    version: "2.0.0",
     generated_at: nowIso,
     stats: {
       total_nodes: drafts.length,
       total_edges: edges.length,
       wikilink_edges: wikilinkEdgesCount,
       semantic_edges: semanticEdgesCount,
-      daily_health_files: extraFiles.length,
+      daily_health_files: dailyHealthFiles.length,
+      obsidian_canvas_included: true,
+      obsidian_base_included: true,
     },
     clusters: clusterSummary,
-    nodes: drafts.map((d) => d.node),
+    nodes: finalNodes,
     edges,
     index_markdown: indexMarkdown,
     log_markdown: logMarkdown,
@@ -798,6 +806,7 @@ export async function compileOrSaveWikiPage180(
     throw new Error("Judul halaman Wiki terlalu pendek.");
   }
 
+  const nowIso = new Date().toISOString();
   const wibDate = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 
   if (params.action === "SAVE_MARKDOWN" && params.markdown && params.markdown.trim().length >= 12) {
@@ -833,7 +842,10 @@ export async function compileOrSaveWikiPage180(
       topic_key: `wiki_${slug.replace(/-/g, "_")}`,
       topic_slug: slug,
       wib_date: wibDate,
-      version: "1.8.2",
+      valid_at: nowIso,
+      invalid_at: null,
+      superseded_by: null,
+      version: "2.0.0",
     };
 
     if (params.vault_id) {
@@ -871,7 +883,6 @@ export async function compileOrSaveWikiPage180(
     return { ok: true, vault_id: ins?.[0]?.id || null, title: cleanTopic, cluster: chosenCluster, summary, markdown: rawMd };
   }
 
-  // action === "COMPILE_TOPIC": AI Karpathy LLM Wiki Page Compiler!
   const existingGraph = await buildKarpathyWikiGraph180(env, hasQa);
   const existingTitles = existingGraph.nodes.map((n) => n.title).slice(0, 28);
 
@@ -888,7 +899,6 @@ export async function compileOrSaveWikiPage180(
     `DAFTAR HALAMAN WIKI YANG SUDAH ADA DI BRANKAS (gunakan [[Judul Persis]] bila relevan, dan boleh menambah 1-2 [[Konsep Baru]]):\n` +
     existingTitles.map((t) => `- [[${t}]]`).join("\n");
 
-  // $0 Cloudflare Workers AI Llama 3.3 70B FIRST for Karpathy Wiki Compilation (0 Anthropic background drain!)
   let parsed: any = null;
   if (env.AI) {
     const aiRes: any = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
@@ -936,10 +946,6 @@ export async function compileOrSaveWikiPage180(
   )
     .replace(PHONE_SCRUB_LOCAL_RE, "")
     .trim();
-  const finalSummary = String(parsed?.summary || finalMd.split(/\r?\n/).find((l: string) => l.length > 25 && !l.startsWith("#")) || finalTitle)
-    .replace(PHONE_SCRUB_LOCAL_RE, "")
-    .trim()
-    .slice(0, 240);
   const finalTags: string[] = Array.isArray(parsed?.tags) ? parsed.tags.map((t: any) => String(t)) : [CLUSTER_META[finalCluster].tag];
 
   return compileOrSaveWikiPage180(env, {

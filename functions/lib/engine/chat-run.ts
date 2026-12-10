@@ -8,17 +8,13 @@ import {
   detectAndroidActionIntents180,
   evaluateDeterministicMath180,
   readExternalLinksMultiPlatform180,
-  type AndroidActionCard180,
-  type ExtractedLinkSummary180,
 } from "../native-tools-v180";
-import { isAllowedPublicR2Key160, resolveR2Attachment160 } from "../r2-vision-pdf-v160";
-import { type RuntimeCandidate, type SpecialistId, type SynapseVisualBlock150, type V142Env } from "./core-types-crypto";
+import { resolveR2Attachment160 } from "../r2-vision-pdf-v160";
+import { type RuntimeCandidate, type SpecialistId, type V142Env } from "./core-types-crypto";
 import {
   BIO_TOPIC_RE,
   GAYUH_HEALTH_SYSTEM_150,
   NEXUS_EXPLORATORY_SYSTEM_150,
-  OUTSIDE_LIB_SCRUB_RE,
-  PHONE_TOKEN_SCRUB_RE,
   cleanOutput142,
   isAnthropicDailyAutoCapReached190,
   recordWalletTelemetry160,
@@ -126,11 +122,23 @@ export async function runChatTurn150(
   const prelimPrivate = !isIncognito;
   const needBio = prelimPrivate && (isHealthSurface || BIO_TOPIC_RE.test(params.prompt));
 
-  const [ctx, r2Attachment, linkExtract] = await Promise.all([
-    loadContext150(env, params.prompt, prelimPrivate, needBio, hasClientHistory),
+  const [ctx, directR2Attachment, linkExtract] = await Promise.all([
+    loadContext150(env, params.prompt, prelimPrivate, needBio, hasClientHistory, params.r2Key),
     attachmentPromise,
     readExternalLinksMultiPlatform180(params.prompt, params.clientLinkPreviews).catch(() => ({ contextBlock: "", links: [] })),
   ]);
+
+  // Automatic Visual R2 Dereferencing when user asks follow-up question about an earlier R2 image/PDF
+  const r2Attachment =
+    directR2Attachment ||
+    (ctx.dereferencedR2Key
+      ? await resolveR2Attachment160(env.VAULT_R2, {
+          r2Key: ctx.dereferencedR2Key,
+          extraContext: params.extraContext,
+          prompt: params.prompt,
+        }).catch(() => null)
+      : null);
+
   const mathVerification = evaluateDeterministicMath180(params.prompt);
   const androidActions = detectAndroidActionIntents180(params.prompt);
   const androidActionsContext =
@@ -192,54 +200,18 @@ export async function runChatTurn150(
 
   let res: { text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null = null;
 
-  if (route.tier === "TIER_1_5_MICRO_COUNCIL" && route.secondaryId && byId.has(route.primaryId) && byId.has(route.secondaryId)) {
-    const [r1, r2] = await Promise.all([
-      callOneModel142(
-        byId.get(route.primaryId)!,
-        staticConstitutionBlock,
-        semiStaticMemoryBioBlock,
-        dynamicUserTurn,
-        1250,
-        cacheKeySlug,
-        r2Attachment
-      ),
-      callOneModel142(
-        byId.get(route.secondaryId)!,
-        staticConstitutionBlock,
-        semiStaticMemoryBioBlock,
-        `${dynamicUserTurn}\n\n[PERSPEKTIF KUANTITATIF]: Berikan 3 poin verifikasi angka/trade-off ringkas (<100 kata).`,
-        340,
-        cacheKeySlug,
-        r2Attachment
-      ),
-    ]);
-    if (r1 && r2) {
-      res = {
-        text: `${r1.text}\n\n**Perspektif Silang (${r2.usedModelId}):**\n${r2.text}`,
-        usedModelId: `${r1.usedModelId} + ${r2.usedModelId}`,
-        promptTokens: r1.promptTokens + r2.promptTokens,
-        cachedTokens: r1.cachedTokens + r2.cachedTokens,
-        completionTokens: r1.completionTokens + r2.completionTokens,
-      };
-    } else {
-      res = r1 || r2;
-    }
-  }
-
-  if (!res) {
-    for (const cand of ordered) {
-      res = await callOneModel142(
-        cand,
-        staticConstitutionBlock,
-        semiStaticMemoryBioBlock,
-        dynamicUserTurn,
-        maxOut,
-        cacheKeySlug,
-        r2Attachment,
-        env
-      );
-      if (res) break;
-    }
+  for (const cand of ordered) {
+    res = await callOneModel142(
+      cand,
+      staticConstitutionBlock,
+      semiStaticMemoryBioBlock,
+      dynamicUserTurn,
+      maxOut,
+      cacheKeySlug,
+      r2Attachment,
+      env
+    );
+    if (res) break;
   }
 
   if (!res) {
@@ -282,7 +254,7 @@ export async function runChatTurn150(
 
   return {
     ok: true,
-    version: "1.8.0",
+    version: "2.0.0",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
@@ -293,7 +265,13 @@ export async function runChatTurn150(
     routed_tier: route.tier,
     zero_pii_firewall: !effectivePrivate,
     r2_attachment_used: r2Attachment
-      ? { r2_key: r2Attachment.r2Key, kind: r2Attachment.kind, mime_type: r2Attachment.mimeType, size_bytes: r2Attachment.sizeBytes }
+      ? {
+          r2_key: r2Attachment.r2Key,
+          kind: r2Attachment.kind,
+          mime_type: r2Attachment.mimeType,
+          size_bytes: r2Attachment.sizeBytes,
+          dereferenced_from_history: !directR2Attachment && Boolean(ctx.dereferencedR2Key),
+        }
       : null,
     prompt_tokens: res.promptTokens,
     cached_tokens: res.cachedTokens,
@@ -301,9 +279,3 @@ export async function runChatTurn150(
     latency_ms: latencyMs,
   };
 }
-
-/* =========================================================================
-   TRUE UPSTREAM SSE STREAMING ENGINE FOR WSS /v1/biolab-live & /v1/chat-stream
-   (SRV-BUG-04 & SRV-FEAT-02: stream:true, incremental TOKEN_DELTA, <650ms
-   TTS_SENTENCE boundary detector, and instant AbortSignal BARGE_IN!)
-   ========================================================================= */

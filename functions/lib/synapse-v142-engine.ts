@@ -1,11 +1,12 @@
 /**
- * TriCore Nexus Modular Engine Barrel (v1.9.0)
- * Replaces the former 4,540-line monolith with 14 focused modules strictly < 600 lines each.
+ * TriCore Nexus Modular Engine Barrel (v2.0.0)
+ * Replaces the former 4,540-line monolith with 15 focused modules strictly < 600 lines each.
  */
 export * from "./engine/core-types-crypto";
 export * from "./engine/supabase-embed";
 export * from "./engine/toon-and-compactor";
 export * from "./engine/defuddle-web";
+export * from "./engine/calendar-and-graph-rag";
 export * from "./engine/wallet-and-router";
 export * from "./engine/biolab-narrative";
 export * from "./engine/biolab-distiller";

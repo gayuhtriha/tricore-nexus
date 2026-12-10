@@ -14,7 +14,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const { body, prompt } = await readBodyAndPromptUniversal142(request, data);
 
   if (!prompt) {
-    return Response.json({ ok: false, error: "EMPTY_PROMPT", version: "1.8.0" }, { status: 400 });
+    return Response.json({ ok: false, error: "EMPTY_PROMPT", version: "2.0.0" }, { status: 400 });
   }
 
   const wantsSse =
@@ -43,10 +43,16 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     try {
       await emitEvent("ACK", {
         trace_id: traceId,
-        version: "1.8.0",
+        version: "2.0.0",
         surface: surf,
         preferred_model: body.preferred_model || body.model_id || "auto",
         server_ts: Date.now(),
+      });
+
+      await emitEvent("AGENT_PROGRESS", {
+        trace_id: traceId,
+        stage: "MEMUAT_KONTEKS_GRAF_DAN_MEMORI",
+        label: r2Key ? "Membaca berkas R2 & graf memori..." : "Memuat konteks & graf 1-hop...",
       });
 
       const memPromise =
@@ -59,6 +65,8 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
           : Promise.resolve({ saved: false, opSummary: [] as string[], facts: [] as string[] });
 
       let deltaChain = Promise.resolve();
+      let emittedGeneratingStage = false;
+
       const out = await streamChatTurn160(env, {
         prompt,
         preferredModel: body.preferred_model || body.model_id || body.modelId || "auto",
@@ -78,6 +86,17 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
         history: Array.isArray(body.history) ? body.history : [],
         signal: request.signal,
         onTokenDelta: (delta, cleanSnapshot, ttfbMs) => {
+          if (!emittedGeneratingStage) {
+            emittedGeneratingStage = true;
+            deltaChain = deltaChain.then(() =>
+              emitEvent("AGENT_PROGRESS", {
+                trace_id: traceId,
+                stage: "MENYUSUN_JAWABAN",
+                label: "Menyusun jawaban...",
+                ttfb_ms: ttfbMs,
+              }).catch(() => {})
+            );
+          }
           deltaChain = deltaChain.then(() =>
             emitEvent("TOKEN_DELTA", {
               trace_id: traceId,
@@ -152,7 +171,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
           critic_model: out.routed_tier.toLowerCase(),
           event_status: "OK",
           latency_ms: out.latency_ms,
-          summary: `[chat-stream v1.8.0] ${out.answer.slice(0, 95)}`,
+          summary: `[chat-stream v2.0.0] ${out.answer.slice(0, 95)}`,
           resolved: true,
         }),
       ]);

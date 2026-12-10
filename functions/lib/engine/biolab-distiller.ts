@@ -1,12 +1,12 @@
 import { renderFullScienceSupplement182 } from "../biolab-classified-memory-v182";
 import {
-  extractSnapshotModulesDigest161,
   formatSleepDetailInline181,
   formatWibClockFromIso181,
   parseClinicalFlagsMeta181,
 } from "./biolab-narrative";
 import { PHONE_TOKEN_SCRUB_RE } from "./wallet-and-router";
 import { encodeToonTable190 } from "./toon-and-compactor";
+import { reclassifyMoveIqMotorEvents200 } from "./calendar-and-graph-rag";
 
 export function distillBio150(
   stateRaw: string | null,
@@ -185,6 +185,21 @@ export function distillBio150(
     );
     if (loadParts.length > 0) lines.push("- Beban Resmi & Ritme Sirkadian: " + loadParts.join(" · "));
 
+    // Garmin Move IQ Cycling -> Berkendara Motor Commute Summary (0 Cardio / TRIMP Load!)
+    const motorObj = hsObj?.move_iq_motor_commute;
+    if (motorObj?.recent_days && Array.isArray(motorObj.recent_days) && motorObj.recent_days.length > 0) {
+      const motorLines = motorObj.recent_days
+        .filter((d: any) => Number(d?.total_motor_min || 0) > 0)
+        .slice(-5)
+        .map((d: any) => `${d.date}: ${d.total_motor_min} mnt (${Array.isArray(d.windows_wib) ? d.windows_wib.join(", ") : `${d.trip_count}x`})`);
+      if (motorLines.length > 0) {
+        lines.push(`- Mobilitas Komuter Garmin Move IQ (Cycling Otomatis → Berkendara Motor, 0 Beban Kardio/TRIMP): ${motorLines.join(" | ")}`);
+      }
+    } else if (Array.isArray(p?.dailyEvents)) {
+      const recMotor = reclassifyMoveIqMotorEvents200(String(dt), p.dailyEvents, []);
+      if (recMotor.summaryLine) lines.push(`- Mobilitas Komuter Garmin Move IQ: ${recMotor.summaryLine}`);
+    }
+
     const headline = sum?.insight_headline || kes?.arahAktivitas || kes?.alasan || sum?.ai_recommendation;
     if (headline) lines.push(`- Arah Fisiologis Hari Ini: ${String(headline).slice(0, 260)}`);
 
@@ -239,7 +254,6 @@ export function distillBio150(
       lines.push(`- Pola Statistik Korelasi Pribadi Terbukti (FDR polaWawasan, total ${mods.pola_wawasan_fdr_total} pola signifikan):\n  * ${pStr}`);
     }
 
-    // Inject ALL remaining raw FR965 + 29-block BioLab science modules!
     if (hsObj?.science_master_inline) {
       const extraSci = renderFullScienceSupplement182(JSON.stringify(hsObj.science_master_inline));
       if (extraSci) lines.push(extraSci);
@@ -373,7 +387,6 @@ export function medianNum(vals: number[]): number | null {
   return Math.round(m * 10) / 10;
 }
 
-
 export function parseHabitMeta150(stmt: string): { pinned: boolean; topicKey: string | null; version: number; cleanFact: string } {
   let s = String(stmt || "").trim();
   const pinned = s.includes("[PINNED]");
@@ -392,10 +405,3 @@ export function parseHabitMeta150(stmt: string): { pinned: boolean; topicKey: st
   }
   return { pinned, topicKey, version, cleanFact: s.replace(PHONE_TOKEN_SCRUB_RE, "").trim() };
 }
-
-/* =========================================================================
-   3-LAYER HIERARCHICAL MEMORY LOADER WITH 2-LAYER DETERMINISTIC CACHE SPLIT
-   - staticMemoryText: 100% deterministic across consecutive turns (for Cache Block 2!)
-   - dynamicMemoryText: query-specific pgvector similarity matches + working buffer
-   ========================================================================= */
-

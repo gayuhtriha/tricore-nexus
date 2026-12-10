@@ -4,10 +4,9 @@ import {
   detectAndroidActionIntents180,
   evaluateDeterministicMath180,
   readExternalLinksMultiPlatform180,
-  type ExtractedLinkSummary180,
 } from "../native-tools-v180";
-import { isAllowedPublicR2Key160, resolveR2Attachment160, type R2Attachment160 } from "../r2-vision-pdf-v160";
-import { dec, type RuntimeCandidate, type SpecialistId, type V142Env } from "./core-types-crypto";
+import { resolveR2Attachment160, type R2Attachment160 } from "../r2-vision-pdf-v160";
+import { dec, type RuntimeCandidate, type V142Env } from "./core-types-crypto";
 import {
   BIO_TOPIC_RE,
   OUTSIDE_LIB_SCRUB_RE,
@@ -33,7 +32,6 @@ function popCompletedSentences160(buffer: string, emittedCount: number): { sente
   const sentences: string[] = [];
   let rem = buffer;
   while (rem.length > 0) {
-    // First clause fast-TTS rule: emit first clause >= 45 chars at sentence end OR colon/semicolon/newline for <650ms voice TTFB
     const re =
       emittedCount + sentences.length === 0
         ? /^([\s\S]{16,}?(?:[.!?](?=\s|$)|[:;\n](?=\s)))([\s\S]*)$/
@@ -321,13 +319,14 @@ export async function streamChatTurn160(
   const hasClientHistory = Array.isArray(params.history) && params.history.length > 0;
 
   const prelimPrivate = !isIncognito;
-  const [ctx, r2Attachment, linkExtract] = await Promise.all([
+  const [ctx, directR2Attachment, linkExtract] = await Promise.all([
     loadContext150(
       env,
       params.prompt,
       prelimPrivate,
       prelimPrivate && (isHealthSurface || BIO_TOPIC_RE.test(params.prompt)),
-      hasClientHistory
+      hasClientHistory,
+      params.r2Key
     ),
     resolveR2Attachment160(env.VAULT_R2, {
       r2Key: params.r2Key,
@@ -336,6 +335,17 @@ export async function streamChatTurn160(
     }).catch(() => null),
     readExternalLinksMultiPlatform180(params.prompt, params.clientLinkPreviews).catch(() => ({ contextBlock: "", links: [] })),
   ]);
+
+  const r2Attachment =
+    directR2Attachment ||
+    (ctx.dereferencedR2Key
+      ? await resolveR2Attachment160(env.VAULT_R2, {
+          r2Key: ctx.dereferencedR2Key,
+          extraContext: params.extraContext,
+          prompt: params.prompt,
+        }).catch(() => null)
+      : null);
+
   const mathVerification = evaluateDeterministicMath180(params.prompt);
   const androidActions = detectAndroidActionIntents180(params.prompt);
   const androidActionsContext =
@@ -428,14 +438,14 @@ export async function streamChatTurn160(
         cacheKeySlug,
         r2Attachment,
         params.signal,
-        handleChunk
+        handleChunk,
+        env
       );
       if (res) break;
     } catch (err: any) {
       if (params.signal?.aborted || err?.name === "AbortError") {
         throw new Error("BARGE_IN_ABORTED");
       }
-      // If provider failed before emitting any tokens, seamlessly try next candidate
       if (runningRaw.length > 0) break;
     }
   }
@@ -448,7 +458,7 @@ export async function streamChatTurn160(
       surface: params.surface,
       source: params.source,
       extraContext: params.extraContext,
-      r2Key: params.r2Key,
+      r2Key: params.r2Key || ctx.dereferencedR2Key,
       clientLinkPreviews: params.clientLinkPreviews,
       history: params.history,
     });
@@ -477,7 +487,7 @@ export async function streamChatTurn160(
 
   return {
     ok: true,
-    version: "1.8.0",
+    version: "2.0.0",
     surface_mode: isHealthSurface ? "gayuh_health_physiology" : "nexus_synapse_exploratory",
     answer: clean,
     tts_summary: tts,
@@ -488,7 +498,13 @@ export async function streamChatTurn160(
     routed_tier: route.tier,
     zero_pii_firewall: !effectivePrivate,
     r2_attachment_used: r2Attachment
-      ? { r2_key: r2Attachment.r2Key, kind: r2Attachment.kind, mime_type: r2Attachment.mimeType, size_bytes: r2Attachment.sizeBytes }
+      ? {
+          r2_key: r2Attachment.r2Key,
+          kind: r2Attachment.kind,
+          mime_type: r2Attachment.mimeType,
+          size_bytes: r2Attachment.sizeBytes,
+          dereferenced_from_history: !directR2Attachment && Boolean(ctx.dereferencedR2Key),
+        }
       : null,
     prompt_tokens: res.promptTokens,
     cached_tokens: res.cachedTokens,

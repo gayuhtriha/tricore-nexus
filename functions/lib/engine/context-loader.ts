@@ -10,9 +10,14 @@ import {
 } from "./core-types-crypto";
 import { embed1024Str150, sbRpc142, sbSelect142 } from "./supabase-embed";
 import { PHONE_TOKEN_SCRUB_RE, getActiveCandidates142 } from "./wallet-and-router";
-import { ID_DAYS_170, formatIndonesianDateLabel170 } from "./biolab-narrative";
-import { distillBio150, medianNum, parseHabitMeta150 } from "./biolab-distiller";
+import { ID_DAYS_170 } from "./biolab-narrative";
+import { distillBio150, parseHabitMeta150 } from "./biolab-distiller";
 import { dedupDynamicLinesSimHash190 } from "./toon-and-compactor";
+import {
+  dereferenceHistoricalR2Key200,
+  detectPeakWorkloadWindowWib200,
+  expandOneHopWikiNeighbors200,
+} from "./calendar-and-graph-rag";
 
 export interface HolisticTrendCoach170 {
   trendCode: "TREN_KURANG_FIT_UTANG_TIDUR" | "PEMULIHAN_OTONOM_TENIS" | "TREN_MODERAT_TERKENDALI" | "TREN_FIT_PRIMA";
@@ -29,6 +34,7 @@ export interface HolisticTrendCoach170 {
   targetTidurWib: string;
   tennisCooldownHours: number | null;
   isTuesdayTennisDay: boolean;
+  activeCampaigns: string[];
   workScheduleToday: string;
   focusWindowRecommendation: string;
   afternoonStrategy: string;
@@ -73,15 +79,16 @@ export function computeHolisticTrendAndWorkCoach170(
     ? mods.kecerdasan_intermiten_tenis.lag_pendinginan_jam
     : null;
 
+  const peakCal = detectPeakWorkloadWindowWib200(nowMs);
   const wibNow = new Date(nowMs + 7 * 3600_000);
   const dow = wibNow.getUTCDay();
   const isTuesdayTennisDay = dow === 2;
   const workScheduleToday =
     dow >= 1 && dow <= 5
-      ? `${ID_DAYS_170[dow]} (Jam Kerja 08.00–16.00 WIB)`
+      ? `${ID_DAYS_170[dow]} (Jam Kerja Desain Kantor 08.00–16.00 WIB · Rem Ngoprek Malam 21.30–22.00 WIB)`
       : dow === 6
       ? "Sabtu (Jam Kerja Pendek 08.00–14.00 WIB)"
-      : "Minggu (Libur Kerja · Pemulihan & Eksplorasi Belajar)";
+      : "Minggu (Libur Kerja · Pemulihan & Eksplorasi Proyek)";
 
   const isUnfitTrend =
     readinessToday < 55 ||
@@ -93,23 +100,23 @@ export function computeHolisticTrendAndWorkCoach170(
   let trendBadge = "Stabil Moderat";
   if (isUnfitTrend) {
     trendCode = "TREN_KURANG_FIT_UTANG_TIDUR";
-    trendBadge = `Waspada Kurang Fit / Akumulasi Utang Tidur (rata-rata tidur 3H ${avgSleep3d ?? todaySleep ?? "-"} jam${sleepDebt7d ? `, utang 7H ${sleepDebt7d} jam` : ""})`;
+    trendBadge = `Waspada Kurang Fit (rata-rata tidur 3H ${avgSleep3d ?? todaySleep ?? "-"} jam${sleepDebt7d ? `, utang 7H ${sleepDebt7d} jam` : ""})`;
   } else if (readinessToday >= 70 && (avgSleep3d === null || avgSleep3d >= 6.0)) {
     trendCode = "TREN_FIT_PRIMA";
-    trendBadge = "Bugar Prima (Kapasitas Kognitif & Fisik Puncak)";
+    trendBadge = "Bugar Prima (Siap Fokus & Olahraga)";
   }
 
   const focusWindowRecommendation = isUnfitTrend
     ? dow === 0
       ? "Minggu libur kantor: santai dulu pagi ini buat bayar utang tidur; ngulik proyek AI/aplikasinya geser ke siang atau sore secukupnya."
-      : "Pagi di kantor (08:00–11:00 WIB): mumpung urutan kerjaan meja/komputer fleksibel, cicil kerjaan yang paling butuh ketelitian pagi ini selagi mata masih segar."
+      : "Pagi–Siang di kantor (08:00–11:30 WIB): garap desain utama yang paling butuh ketelitian pagi ini selagi mata segar, siang–sore tinggal merampungkan pekerjaan berjalan."
     : dow === 0
-    ? "Minggu libur kantor: badan segar buat santai pagi lalu eksplorasi proyek AI/aplikasi lebih leluasa atau olahraga."
-    : "Pagi di kantor (08:00–11:30 WIB): badan stabil buat beresin kerjaan meja yang agak rumit sebelum istirahat siang.";
+    ? "Minggu libur kantor: badan segar buat santai pagi lalu eksplorasi proyek AI/aplikasi lebih leluasa atau lari sore."
+    : "Pagi–Siang di kantor (08:00–12:00 WIB): badan stabil buat fokus pekerjaan utama desain sebelum siang–sore merampungkan sisa tugas.";
 
   const afternoonStrategy = isUnfitTrend
-    ? `Siang–Malam: istirahat siang cek proyek sebentar saja, sore selesaikan kerjaan meja ringan sampai pulang naik motor (10–25 mnt), malam nanti jangan begadang ngulik proyek dan mulai istirahat sekitar ${targetTidurWib} WIB (kopi terakhir ${batasKopiWib} WIB).`
-    : `Siang–Malam: selesaikan sisa kerjaan kantor sampai sore, lanjut olahraga sore (lari / tenis Selasa) atau garap proyek AI/aplikasi malam hari sepulang kerja dengan batas ngopi ${batasKopiWib} WIB dan lepas layar mendekati ${targetTidurWib} WIB.`;
+    ? `Siang–Malam: istirahat siang cek proyek sebentar saja, pulang naik motor santai (10–25 mnt), malam ini rem ngoprek maksimal 21:30 WIB dan tidur sekitar ${targetTidurWib} WIB (kopi terakhir ${batasKopiWib} WIB).`
+    : `Siang–Malam: selesaikan sisa kerjaan kantor sampai sore, lanjut olahraga sore (lari 2–3x/mgg atau tenis Selasa malam) atau garap proyek malam dengan rem berhenti 21:30–22:00 WIB (kopi terakhir ${batasKopiWib} WIB, target tidur ${targetTidurWib} WIB).`;
 
   const recentTopics: string[] = [];
   for (const n of recentNotes) {
@@ -120,11 +127,12 @@ export function computeHolisticTrendAndWorkCoach170(
   }
 
   const compactPromptBlock = [
-    `[DENYUT KORELASI HOLISTIK HARI INI (FISIOLOGI × JADWAL KERJA × KONTEKS AKTIF)]:`,
-    `- Status & Tren Multi-Hari (${metricDate}): Kesiapan ${readinessToday}/100 (Zona ${zonaToday}) · Status Tren: ${trendBadge} · HRV ${hrvToday ?? "-"} ms (median 69H ${hrvMedian ?? "-"} ms) · RHR ${rhrToday ?? "-"} bpm.`,
-    `- Jadwal Hari Ini & Batas Sirkadian: ${workScheduleToday} · Batas Kopi Terakhir ${batasKopiWib} WIB · Target Tidur ${targetTidurWib} WIB${isTuesdayTennisDay ? " · Hari Tenis Selasa (waspada pola historis tidur <5 jam pasca-tenis malam)" : ""}.`,
-    `- Panduan Real-Life Kerja & Belajar Hari Ini: ${focusWindowRecommendation} ${afternoonStrategy}`,
-    recentTopics.length > 0 ? `- Konteks Diskusi Kerja/Belajar Aktif Terakhir: ${recentTopics.join(" | ")}` : "",
+    `[DENYUT KORELASI HOLISTIK HARI INI (FISIOLOGI × JADWAL DESAIN × KALENDER KAMPANYE)]:`,
+    `- Status & Tren Multi-Hari (${metricDate}): Kesiapan ${readinessToday}/100 (Zona ${zonaToday}) · Status Tren: ${trendBadge} · HRV ${hrvToday ?? "-"} ms (median ${hrvMedian ?? "-"} ms) · RHR ${rhrToday ?? "-"} bpm.`,
+    `- Jadwal Hari Ini & Batas Sirkadian: ${workScheduleToday} · Batas Kopi Terakhir ${batasKopiWib} WIB · Target Tidur ${targetTidurWib} WIB${isTuesdayTennisDay ? " · Hari Tenis Selasa (jaga beban aman agar tidur tidak <5 jam)" : ""}.`,
+    peakCal.promptNotice,
+    `- Panduan Kerja & Proyek Hari Ini: ${focusWindowRecommendation} ${afternoonStrategy}`,
+    recentTopics.length > 0 ? `- Konteks Diskusi Aktif Terakhir: ${recentTopics.join(" | ")}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -144,6 +152,7 @@ export function computeHolisticTrendAndWorkCoach170(
     targetTidurWib,
     tennisCooldownHours,
     isTuesdayTennisDay,
+    activeCampaigns: peakCal.activeCampaigns,
     workScheduleToday,
     focusWindowRecommendation,
     afternoonStrategy,
@@ -157,7 +166,8 @@ export async function loadContext150(
   prompt: string,
   isPrivate: boolean,
   needBio: boolean,
-  hasClientHistory: boolean
+  hasClientHistory: boolean,
+  explicitR2Key?: string | null
 ): Promise<{
   candidates: RuntimeCandidate[];
   memoryText: string;
@@ -166,6 +176,7 @@ export async function loadContext150(
   bioText: string;
   lastStickyModel: SpecialistId | null;
   lastStickyAgeMs: number | null;
+  dereferencedR2Key: string | null;
 }> {
   if (!isPrivate) {
     return {
@@ -176,6 +187,7 @@ export async function loadContext150(
       bioText: "",
       lastStickyModel: null,
       lastStickyAgeMs: null,
+      dereferencedR2Key: null,
     };
   }
 
@@ -191,10 +203,10 @@ export async function loadContext150(
         "user_habits",
         "select=id,domain_scope,rule_statement,confidence,updated_at&active=eq.true&order=updated_at.desc&limit=50"
       ).catch(() => []),
-      sbSelect142<{ title: string; distilled_summary: string; structured_data: any; created_at: string; category?: string }>(
+      sbSelect142<{ title: string; distilled_summary: string; structured_data: any; r2_source_key?: string | null; created_at: string; category?: string }>(
         env,
         "vault_items",
-        "select=category,title,distilled_summary,structured_data,created_at&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=20"
+        "select=category,title,distilled_summary,structured_data,r2_source_key,created_at&is_active=eq.true&category=neq.BIOLAB_REPORT&order=created_at.desc&limit=32"
       ).catch(() => []),
       env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15").catch(() => null),
       env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15").catch(() => null),
@@ -225,7 +237,7 @@ export async function loadContext150(
             target_domain: targetDomain,
             match_limit: 10,
           }).catch(() => null),
-          /\b(oktober|november|desember|2026-\d{2}-\d{2}|tenis|lari|tebing\s*tidur|kurang\s*fit|minggu\s*lalu|korelasi|fisiologi\s*harian)\b/i.test(cleanQueryForRouting)
+          /\b(oktober|november|desember|2026-\d{2}-\d{2}|tenis|lari|motor|komuter|tebing\s*tidur|kurang\s*fit|minggu\s*lalu|korelasi|fisiologi\s*harian)\b/i.test(cleanQueryForRouting)
             ? sbSelect142<{ title: string; distilled_summary: string; structured_data: any }>(
                 env,
                 "vault_items",
@@ -241,10 +253,10 @@ export async function loadContext150(
               ).catch(() => [])
             : Promise.resolve([]),
           kwOrFilter
-            ? sbSelect142<{ title: string; distilled_summary: string; structured_data: any }>(
+            ? sbSelect142<{ title: string; distilled_summary: string; structured_data: any; r2_source_key?: string | null }>(
                 env,
                 "vault_items",
-                `select=title,distilled_summary,structured_data&is_active=eq.true&category=neq.BIOLAB_REPORT&${kwOrFilter}&order=created_at.desc&limit=6`
+                `select=title,distilled_summary,structured_data,r2_source_key&is_active=eq.true&category=neq.BIOLAB_REPORT&${kwOrFilter}&order=created_at.desc&limit=6`
               ).catch(() => [])
             : Promise.resolve([]),
         ]);
@@ -275,7 +287,6 @@ export async function loadContext150(
     } catch {}
   }
 
-  // Build deterministic STATIC canonical habits + top active vault notes (byte-identical across consecutive turns!)
   const staticHabitEntries: Array<{ text: string; sortKey: string }> = [];
   const activeQaDynamicLines: string[] = [];
   const seenKeys = new Set<string>();
@@ -323,7 +334,6 @@ export async function loadContext150(
     staticVectorLines.push(`- ${n.title}: ${s}`);
   }
 
-  // Dynamic turn additions: Optimistic KV (<10 min) + query-specific semantic pgvector hits not already in static block + working buffer
   const dynamicLines: string[] = [...activeQaDynamicLines];
   if (kvOptimistic) {
     try {
@@ -339,12 +349,23 @@ export async function loadContext150(
   }
 
   const promptIsQa = isQaProbeText160(prompt);
-  for (const n of unifiedRpc?.memories || []) {
+  const rpcMemories: Array<any> = Array.isArray(unifiedRpc?.memories) ? unifiedRpc.memories : [];
+  for (const n of rpcMemories) {
     const s = String(n.distilled_summary || "").replace(PHONE_TOKEN_SCRUB_RE, "").trim();
-    if (!s || ((!promptIsQa) && (isQaProbeText160(n.title) || isQaProbeText160(s))) || seenKeys.has(s.toLowerCase())) continue;
+    if (!s || (!promptIsQa && (isQaProbeText160(n.title) || isQaProbeText160(s))) || seenKeys.has(s.toLowerCase())) continue;
     seenKeys.add(s.toLowerCase());
     const sim = typeof n.similarity === "number" ? ` (kemiripan ${(n.similarity * 100).toFixed(0)}%)` : "";
     dynamicLines.push(`- ${n.title}${sim}: ${s}`);
+  }
+
+  // Hybrid Vector + 1-Hop Wiki Graph Traversal before SimHash dedup & BGE Cross-Encoder Reranker
+  const oneHopLines = expandOneHopWikiNeighbors200(rpcMemories, notes, seenKeys, 4);
+  dynamicLines.push(...oneHopLines);
+
+  // Automatic Peak Campaign Calendar Notice on non-bio work/planning turns too
+  const peakCal = detectPeakWorkloadWindowWib200();
+  if (peakCal.isPeakWindow && !needBio && /\b(kerja|kantor|desain|jadwal|sibuk|lembur|deadline|kampanye|rencana|hari\s+ini|minggu\s+ini)\b/i.test(cleanQueryForRouting)) {
+    dynamicLines.push(`- ${peakCal.promptNotice}`);
   }
 
   let recentCrossSurfaceBlock = "";
@@ -378,7 +399,7 @@ export async function loadContext150(
     dedupedDynamicLines.length > 3 ? await rerankDynamicMemoriesBge180(env, prompt, dedupedDynamicLines) : dedupedDynamicLines;
 
   const dynamicMemoryText = [
-    rerankedDynamicLines.length ? `Konteks Semantik Spesifik Pertanyaan Ini ( Terurut BGE Neural Reranker ):\n${rerankedDynamicLines.join("\n")}` : "",
+    rerankedDynamicLines.length ? `Konteks Semantik & Graf 1-Hop Pertanyaan Ini ( Terurut BGE Neural Reranker ):\n${rerankedDynamicLines.join("\n")}` : "",
     recentCrossSurfaceBlock,
   ]
     .filter(Boolean)
@@ -388,6 +409,7 @@ export async function loadContext150(
   const rawBio = needBio ? distillBio150(kvState, fullStr, kvHistSeries) : "";
   const bioText = [holisticCoach?.compactPromptBlock || "", rawBio].filter(Boolean).join("\n\n");
   const memoryText = [staticMemoryText, dynamicMemoryText].filter(Boolean).join("\n\n");
+  const dereferencedR2Key = dereferenceHistoricalR2Key200(prompt, explicitR2Key, [...rpcMemories, ...notes]);
 
   return {
     candidates,
@@ -397,5 +419,6 @@ export async function loadContext150(
     bioText,
     lastStickyModel,
     lastStickyAgeMs,
+    dereferencedR2Key,
   };
 }

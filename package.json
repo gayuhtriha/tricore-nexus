@@ -1,8 +1,8 @@
 {
   "name": "tricore-nexus",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Tri-Core Nexus v1.0 (Sovereign Exocortex) \u2014 Multi-LLM Orchestrator, 3-Tier Memory Cortex & Asymmetric Synthesis Engine on Cloudflare Pages + R2 + KV + Workers AI + Supabase pgvector",
+  "description": "Tri-Core Nexus v2.0.0 (Sovereign Exocortex) \u2014 Multi-LLM Orchestrator, Bi-Temporal Hybrid Graph RAG, Peak Calendar & Move IQ Engine on Cloudflare Pages + R2 + KV + Workers AI + Supabase pgvector",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",

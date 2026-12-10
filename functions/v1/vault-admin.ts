@@ -7,6 +7,7 @@ import {
   consolidateAndValidateVault150,
   embed1024Str150,
   hardPurgeInactiveVault161,
+  parseHabitMeta150,
   runRetrievalEval161,
   syncSystemEntitiesAndModels161,
   encryptSecret142,
@@ -100,8 +101,8 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
   return Response.json({
     ok: true,
-    version: "1.8.0",
-    architecture: "sovereign-llm-agnostic-vector-v1.8.0",
+    version: "2.0.0",
+    architecture: "sovereign-bitemporal-graph-rag-v2.0.0",
     biolab_kv_state: kvBioState ? JSON.parse(kvBioState) : null,
     biolab_history_summary: kvHistSeries ? JSON.parse(kvHistSeries) : null,
     biolab_total_days: bioRaw.length,
@@ -132,7 +133,6 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
   const { request, env, data } = context;
   const { body } = await readBodyAndPromptUniversal142(request, data);
 
-  // SRV-BUG-01: Sensitive vault-key & DNA administrative mutations strictly require cryptographic HMAC!
   if (body.action === "SET_PROVIDER_KEY" || body.action === "UPDATE_DNA") {
     if (data.authMode !== "HMAC") {
       return Response.json(
@@ -140,7 +140,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
           ok: false,
           error: "FORBIDDEN_AUTH_TIER",
           reason: "Mutasi kunci provider dan CORE_DNA wajib menggunakan autentikasi HMAC-SHA256 perangkat utama.",
-          version: "1.8.0",
+          version: "2.0.0",
         },
         { status: 403 }
       );
@@ -158,12 +158,12 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       hardPurgeInactiveVault161(env),
       syncSystemEntitiesAndModels161(env),
     ]);
-    return Response.json({ ok: true, version: "1.8.0", ...report, ...hardPurge, ...manifestSync });
+    return Response.json({ ok: true, version: "2.0.0", ...report, ...hardPurge, ...manifestSync });
   }
 
   if (body.action === "BACKFILL_BIOLAB_HISTORY") {
     const report = await backfillBiolabHistoryFromR2_160(env);
-    return Response.json({ version: "1.8.0", ...report });
+    return Response.json({ version: "2.0.0", ...report });
   }
 
   if (body.action === "PURGE_QA_PROBES") {
@@ -171,7 +171,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     const hardPurged = await hardPurgeInactiveVault161(env);
     return Response.json({
       ok: true,
-      version: "1.8.0",
+      version: "2.0.0",
       purged_qa_rows: res.total_purged,
       ...res,
       ...hardPurged,
@@ -180,17 +180,17 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   if (body.action === "HARD_PURGE_INACTIVE_VECTORS") {
     const res = await hardPurgeInactiveVault161(env);
-    return Response.json({ ok: true, version: "1.8.0", ...res });
+    return Response.json({ ok: true, version: "2.0.0", ...res });
   }
 
   if (body.action === "SYNC_SYSTEM_MANIFEST") {
     const res = await syncSystemEntitiesAndModels161(env);
-    return Response.json({ ok: true, version: "1.8.0", ...res });
+    return Response.json({ ok: true, version: "2.0.0", ...res });
   }
 
   if (body.action === "RUN_RETRIEVAL_EVAL") {
     const res = await runRetrievalEval161(env);
-    return Response.json({ version: "1.8.0", ...res });
+    return Response.json({ version: "2.0.0", ...res });
   }
 
   if (body.action === "SET_PROVIDER_KEY" && body.provider && body.api_key?.trim()) {
@@ -203,7 +203,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       updated_at: new Date().toISOString(),
     });
     clearRosterCache142();
-    return Response.json({ ok: true, version: "1.8.0" });
+    return Response.json({ ok: true, version: "2.0.0" });
   }
 
   if (body.action === "UPDATE_DNA") {
@@ -213,49 +213,85 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
       sbUpdate142(env, "core_dna_capsule", "id=eq.1", { dna_markdown: cleanDna, version: 16, updated_at: new Date().toISOString() }),
     ]);
     clearRosterCache142();
-    return Response.json({ ok: true, version: "1.8.0", dna_sterilized: true });
+    return Response.json({ ok: true, version: "2.0.0", dna_sterilized: true });
   }
 
   if (body.action === "ADD_HABIT") {
+    const nowIso = new Date().toISOString();
     const rawStmt = String(body.rule_statement || "").trim();
     if (!rawStmt) return Response.json({ ok: false, error: "EMPTY_RULE" }, { status: 400 });
     const pinned = rawStmt.includes("[PINNED]");
     const cleanFact = rawStmt.replace(/\[PINNED\]\s*/gi, "").trim();
     const scope = normalizeScope150(body.domain_scope, cleanFact);
     const topicKey = canonicalizeTopicKey150(body.topic_key || "", cleanFact);
-    const finalStmt = `${pinned ? "[PINNED] " : ""}[topik:${topicKey}] [v1] ${cleanFact}`;
+
+    // Idempotent bi-temporal superseding of any prior habit/vector with identical topic_key
+    const [oldHabits, oldVecs] = await Promise.all([
+      sbSelect142<{ id: string; rule_statement: string }>(env, "user_habits", "select=id,rule_statement&active=eq.true&limit=60").catch(() => []),
+      sbSelect142<{ id: string; structured_data: any }>(env, "vault_items", "select=id,structured_data&is_active=eq.true&category=neq.BIOLAB_REPORT&limit=80").catch(() => []),
+    ]);
+    let maxVer = 0;
+    for (const oh of oldHabits) {
+      const m = parseHabitMeta150(oh.rule_statement);
+      if (m.topicKey && canonicalizeTopicKey150(m.topicKey, m.cleanFact) === topicKey) {
+        maxVer = Math.max(maxVer, m.version);
+        await sbUpdate142(env, "user_habits", `id=eq.${oh.id}`, { active: false, updated_at: nowIso }).catch(() => {});
+      }
+    }
+    const nextVer = maxVer + 1;
+    const finalStmt = `${pinned ? "[PINNED] " : ""}[topik:${topicKey}] [v${nextVer}] ${cleanFact}`;
 
     const ins = await sbInsert142(env, "user_habits", {
       domain_scope: scope,
       rule_statement: finalStmt,
       confidence: pinned ? 1.0 : 0.98,
       active: true,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     });
     const vecStr = await embed1024Str150(env, `[${scope}] ${cleanFact}`);
+    let newVid: string | null = null;
     if (vecStr) {
-      await sbInsert142(
+      const vIns = await sbInsert142<{ id: string }>(
         env,
         "vault_items",
         {
-          trace_id: `hab_${Date.now()}`,
+          trace_id: `hab_${topicKey}_v${nextVer}`,
           entity_id: null,
           source_type: "text",
           category: "PERSONAL_NOTE",
-          title: `Memori Global (${scope})`,
+          title: `Memori Global (${scope}): ${topicKey}`,
           distilled_summary: cleanFact,
-          structured_data: { topic_key: topicKey, domain_scope: scope, version: 1, global_sovereign_memory: true },
+          structured_data: {
+            topic_key: topicKey,
+            domain_scope: scope,
+            version: nextVer,
+            pinned,
+            global_sovereign_memory: true,
+            valid_at: nowIso,
+            invalid_at: null,
+            superseded_by: null,
+          },
           deliverable_manifest: [],
           r2_source_key: null,
-          content_hash: await sha256Hex142(`HABIT160:${topicKey}:${cleanFact}`),
+          content_hash: await sha256Hex142(`HABIT200:${topicKey}:v${nextVer}:${cleanFact}`),
           is_active: true,
           embedding_version: "bge-m3-v1",
           embedding: vecStr,
         },
         "content_hash"
-      ).catch(() => {});
+      ).catch(() => []);
+      newVid = vIns?.[0]?.id || null;
     }
-    return Response.json({ ok: true, id: ins?.[0]?.id || null, domain_scope: scope, topic_key: topicKey });
+    for (const ov of oldVecs) {
+      if (newVid && ov.id === newVid) continue;
+      if (String(ov.structured_data?.topic_key || "") === topicKey) {
+        await sbUpdate142(env, "vault_items", `id=eq.${ov.id}`, {
+          is_active: false,
+          structured_data: { ...(ov.structured_data || {}), invalid_at: nowIso, superseded_by: newVid },
+        }).catch(() => {});
+      }
+    }
+    return Response.json({ ok: true, id: ins?.[0]?.id || null, domain_scope: scope, topic_key: topicKey, version: nextVer });
   }
 
   if (body.action === "TOGGLE_PIN_HABIT" && body.id) {
@@ -292,5 +328,5 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     return Response.json({ ok: true });
   }
 
-  return Response.json({ ok: true, version: "1.8.0" });
+  return Response.json({ ok: true, version: "2.0.0" });
 };

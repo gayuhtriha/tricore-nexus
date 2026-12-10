@@ -7,14 +7,23 @@ import {
   vectorToPgString,
 } from "./cognitive";
 import { sha256Hex } from "./crypto";
-import { sbInsert, sbRpc, sbSelect, sbUpdate } from "./supabase";
+import { sbInsert, sbRpc, sbSelect } from "./supabase";
 import type {
-  BiolabSemanticTone,
-  BiolabVisualBlock,
-  CrossSurfaceTurnItem,
   Env,
   UnifiedContextResponse,
 } from "./types";
+
+export type BiolabSemanticTone = "recovery" | "caution" | "peak" | "neutral";
+export type BiolabVisualBlock = Record<string, unknown>;
+export interface CrossSurfaceTurnItem {
+  seq_id: number;
+  role: "user" | "assistant";
+  content: string;
+  model: string;
+  tier: string;
+  surface: string;
+  created_at: string;
+}
 
 export interface LoadedBiolabMemory {
   readinessIndex: number;
@@ -224,12 +233,13 @@ export async function loadBiolabUnifiedMemory(
   opts?: { fastPublicOnly?: boolean; skipBiolabTelemetry?: boolean }
 ): Promise<LoadedBiolabMemory> {
   if (opts?.fastPublicOnly) {
-    const roster = await resolveCouncilRoster(env, []);
+    const r0 = await resolveCouncilRoster(env, []);
+    const roster = { ...r0, allCandidates: [r0.lead, ...r0.leadFallbacks] };
     return { readinessIndex: 85, metricDate: null, biolabStateJson: "", biolabFullContextJson: "", distilledBiolabSummary: "", memoryAddendum: "", vecStr: null, unified: null, roster };
   }
 
   const skipBio = Boolean(opts?.skipBiolabTelemetry);
-  const [kvBioState, kvBioFull, directHabits, recentNotes, roster] = await Promise.all([
+  const [kvBioState, kvBioFull, directHabits, recentNotes, r0] = await Promise.all([
     skipBio ? Promise.resolve(null) : env.NEXUS_KV.get("BIOLAB_STATE"),
     skipBio ? Promise.resolve(null) : env.NEXUS_KV.get("BIOLAB_FULL_CONTEXT"),
     sbSelect<{ id: string; domain_scope: string; rule_statement: string }>(
@@ -240,6 +250,7 @@ export async function loadBiolabUnifiedMemory(
     ).catch(() => []),
     resolveCouncilRoster(env, []),
   ]);
+  const roster = { ...r0, allCandidates: [r0.lead, ...r0.leadFallbacks] };
 
   let vecStr: string | null = null;
   let unified: UnifiedContextResponse | null = null;
@@ -304,7 +315,7 @@ export async function extractAndPersistConversationalLearning(
 
   const model = roster.allCandidates.find((c) => c.model_id === "gpt-6-luna") ?? roster.lead;
   const sys = 'Ekstrak fakta permanen/jadwal dari pesan pengguna (0% merek HP). Balas JSON murni: {"operations":[{"op":"ADD","topic_key":"jadwal_kerja","domain_scope":"GLOBAL","title":"Catatan","fact_text":"..."}]} atau {"operations":[{"op":"NOOP"}]}';
-  const res = await callCognitiveModel(env, model, sys, `PESAN PENGGUNA:\n${u}\n\nBALASAN:\n${assistantReply.slice(0, 180)}`, 280, roster.allCandidates);
+  const res = await callCognitiveModel(env, model, sys, `PESAN PENGGUNA:\n${u}\n\nBALASAN:\n${assistantReply.slice(0, 180)}`, 280);
   const parsed = extractJsonObject(res.text);
   const ops = Array.isArray(parsed?.operations) ? (parsed!.operations as any[]) : [];
   for (const it of ops) {
