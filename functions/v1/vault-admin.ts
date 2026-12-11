@@ -234,6 +234,17 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
     for (const oh of oldHabits) {
       const m = parseHabitMeta150(oh.rule_statement);
       if (m.topicKey && canonicalizeTopicKey150(m.topicKey, m.cleanFact) === topicKey) {
+        const ohPinned = String(oh.rule_statement || "").includes("[PINNED]");
+        if (m.cleanFact.trim() === cleanFact && ohPinned === pinned) {
+          return Response.json({
+            ok: true,
+            id: oh.id,
+            domain_scope: scope,
+            topic_key: topicKey,
+            version: m.version,
+            unchanged: true,
+          });
+        }
         maxVer = Math.max(maxVer, m.version);
         await sbUpdate142(env, "user_habits", `id=eq.${oh.id}`, { active: false, updated_at: nowIso }).catch(() => {});
       }
