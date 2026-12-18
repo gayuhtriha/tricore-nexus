@@ -1,34 +1,26 @@
 # CHECKPOINT TB2 — TRI-CORE NEXUS
-Updated: 2026-12-18 07:35 UTC
-Gelombang Aktif: B
-Status Gate: READY_FOR_GELOMBANG_C (WO-0.6 BERSIH; WO-0.7 paralel oleh pemilik)
+Updated: 2026-12-18 07:47 UTC
+Gelombang Aktif: C
+Status Gate: WAITING_HUMAN_GATE_1
 
 ## Posisi Commit Terakhir (branch: fix/audit-tb2, tag awal: pra-perbaikan)
-- tricore-nexus: HEAD (Gelombang A `f95a98d` -> WO-1.2/1.3 `b62011b` -> WO-1.4 `269725a` -> F1/F2/F3 -> WO-1.6)
-- gayuh_personal_biolab: HEAD (Gelombang A `2a10e67` -> WO-1.6)
-- nexus-synapse: dc75618 (bersih di pra-perbaikan)
-- biolab-sovereign-android: 9c811ee (bersih di pra-perbaikan)
-
-## Bukti WO-1.4 (`logSwallowed`) Before -> After
-- `functions/lib/engine/memory-curator.ts`: 11 -> 0
-- `functions/lib/engine/vault-admin-ops.ts`: 14 -> 0
-- `functions/lib/engine/wallet-and-router.ts`: 4 -> 0
-- `functions/v1/biolab-sync.ts`: 1 -> 0
-- `cron-worker/index.ts`: 11 -> 0
-- **Total:** 41 -> 0
+- `tricore-nexus`: HEAD (Gelombang A + B + WO-2.1/2.2 `edc1e6c` + WO-2.3/2.4/2.4a `63e4935` + WO-2.7/2.8/2.9 `6dea94b`)
+- `gayuh_personal_biolab`: `478edad` (WO-0.3 `2a10e67` + WO-1.6 `050d90d` + WO-8.6 `478edad`)
+- `nexus-synapse`: `9b52bab` (WO-7.1 HMAC v2 + ws-ticket + B9 fail-closed + `HmacV2VectorTest.kt`)
+- `biolab-sovereign-android`: `9c811ee` (bersih di `pra-perbaikan`)
 
 ## Migrasi SQL & State Produksi/Staging
-- Supabase Produksi: `002_audit_tb2_gelombang_a.sql` dieksekusi & terverifikasi live (2026-12-18).
-- Supabase Staging: Belum diisi (lengkapi sebelum Fase 4).
-- WO-0.6 (Log Cloudflare): BERSIH (Logs/Observability nonaktif sejak awal).
+- `002_audit_tb2_gelombang_a.sql`: SUDAH diterapkan live & terverifikasi di Supabase Produksi (2026-12-18).
+- `003_auth_expand.sql`: File siap di repo; penerapan via HTTPS API dari sandbox terkena `POLICY_DECISION_DENY` sehingga wajib dijalankan manual di Supabase SQL Editor (lihat `APPLY_INSTRUCTIONS.txt` lengkap dengan probe SQL live `claim_nonce` & `consume_ws_ticket`).
+- WO-0.6 (Log Cloudflare): BERSIH (nonaktif sejak awal).
 - WO-0.7 (Rotasi Rahasia): Ditangani paralel oleh pemilik di luar sandbox.
 
-## Daftar Sub-Langkah
-- [x] Gelombang A (WO-0.1 s.d. WO-0.5 + Pull-Forward B7) — paket `checkpoint-gelombang-a.tar.gz` sudah diunduh.
-- [x] WO-1.2 & WO-1.3 Suite tes karakterisasi permanen Probe A–H verbatim (`tests/audit_probes_tb2.test.mjs`).
-- [x] WO-1.4 Utilitas `logSwallowed(context, err)` JSON terstruktur + 41/41 catch kosong dibersihkan di 5 file target.
-- [x] WO-1.6 Hardening `.github/workflows/deploy-pages.yml` & `biolab-sync.yml` (`permissions: contents: read`, anti-injection `env:`, full `tsc --noEmit` & `npm test`, warning 600 baris).
-- [x] Pull-Forward Quick Wins F1 (skip cooldown aktif), F2 (override Haiku PDF pindai hormati `anthCapReached`), F3 (kecualikan `TIER_2` `claude-sonnet-5-5` & `gpt-6.2-sol` di fallback otomatis) + unit test (`tests/quick_wins_f123.test.mjs`).
+## Daftar Sub-Langkah Gelombang C
+- [x] WO-8.6 (`gayuh_personal_biolab`): Enkripsi penuh `age` di `pipeline/github_backup.py`, guard wajib `AGE_PUBLIC_KEY`, blokir plaintext `.db`/`.vault_key`/`seedData.ts`/log/zip, uji roundtrip enkripsi-dekripsi `age` lokal PASS.
+- [x] WO-2.1 & WO-2.2 (`tricore-nexus`): Kontrak `functions/lib/auth-v2.ts` (`!Number.isFinite`), vektor JSON bersama identik TS & Kotlin (`hmac_v2_vectors.json`), migrasi aditif `supabase/migrations/003_auth_expand.sql`.
+- [x] WO-2.3, WO-2.4, WO-2.4a (`tricore-nexus`): Mode EXPAND di `_middleware.ts` (HMAC v2 + `claim_nonce`, `device_tokens` + `scopeAllows`, `POST /v1/ws-ticket` + `consume_ws_ticket` atomik, legacy auth tetap diterima sementara dengan log `legacy_auth_used`).
+- [x] WO-2.7, WO-2.8, WO-2.9 (`tricore-nexus`): `presign-upload.ts` (25 MiB, allowlist MIME, TTL <=900s), `execute-action.ts` (token aksi sekali pakai via `claim_nonce`, teks penuh `SAVE_HABIT`, allowlist URL webhook anti-SSRF), `vault-aes.ts` AES-256-GCM terpadu (`v2:<kid>:<iv>:<ct>` + AAD + baca legacy `iv:ct`).
+- [x] WO-7.1 & B9 Fail-Closed (`nexus-synapse`): `SynapseVoiceAndCloud.kt` (HMAC v2 cocok payload OkHttp, hapus fallback raw bearer, WebSocket via `POST /v1/ws-ticket`), `MainActivity.kt` & `SynapseProactiveCoachWorker.kt` (tolak fallback `SharedPreferences` plaintext), `HmacV2VectorTest.kt`.
 
 ## NEXT_STEP (Instruksi Persis untuk Sesi Lanjutan)
-Mulai **Gelombang C** — WO-8.6, WO-2.1/2.2, dst. pada cabang `fix/audit-tb2` setelah pemilik mengunduh `checkpoint-gelombang-b.tar.gz`.
+Tunggu pemilik apply patch, jalankan migrasi `003_auth_expand.sql` + probe live di Supabase SQL Editor, deploy Expand, bangun & uji APK `nexus-synapse` di HP fisik (3 fitur utama), lalu balas **`LANJUT`** untuk masuk **Gelombang D** (Mode CONTRACT / hapus auth v1).
