@@ -24,6 +24,9 @@ export interface NexusRequestData {
   [key: string]: unknown;
   rawBody: string;
   authMode: "HMAC" | "BIOLAB_TOKEN" | "SIGNED_URL" | "OPTIONS";
+  authVersion?: string;
+  authSubject?: string;
+  tokenScopes?: string[];
   verifiedTimestamp?: number;
 }
 
