@@ -1,26 +1,27 @@
-# CHECKPOINT TB2 — TRI-CORE NEXUS
-Updated: 2026-12-18 07:47 UTC
-Gelombang Aktif: C
-Status Gate: WAITING_HUMAN_GATE_1
+# CHECKPOINT_TB2 — Perbaikan Audit Eksternal Tri-Core Nexus (v2)
 
-## Posisi Commit Terakhir (branch: fix/audit-tb2, tag awal: pra-perbaikan)
-- `tricore-nexus`: HEAD (Gelombang A + B + WO-2.1/2.2 `edc1e6c` + WO-2.3/2.4/2.4a `63e4935` + WO-2.7/2.8/2.9 `6dea94b`)
-- `gayuh_personal_biolab`: `478edad` (WO-0.3 `2a10e67` + WO-1.6 `050d90d` + WO-8.6 `478edad`)
-- `nexus-synapse`: `9b52bab` (WO-7.1 HMAC v2 + ws-ticket + B9 fail-closed + `HmacV2VectorTest.kt`)
-- `biolab-sovereign-android`: `9c811ee` (bersih di `pra-perbaikan`)
+- **Cabang Kerja:** `fix/audit-tb2` (berangkat dari tag `pra-perbaikan`)
+- **Gelombang Aktif:** `D` (Mode CONTRACT Auth + Gerbang Privasi Tunggal + Klasifikasi Kesehatan + Push Privacy WO-3.7)
+- **Status Gate:** `WAITING_DEPLOY_D`
+- **Base SHA Handoff (dari Human Gate 1):**
+  - `tricore-nexus`: `a535683`
+  - `nexus-synapse`: `a351de8` (audit `NexusSynapseAppRoot.kt`: BERSIH)
+  - `gayuh_personal_biolab`: `a60811a` (audit `X-Biolab-Token`: bersih; typo `tricore-nexupages.dev` dibekukan)
+  - `biolab-sovereign-android`: `9c811ee` (tidak diubah langsung; patch modular B9/C3 di `patches/biolab-sovereign-android/`)
 
-## Migrasi SQL & State Produksi/Staging
-- `002_audit_tb2_gelombang_a.sql`: SUDAH diterapkan live & terverifikasi di Supabase Produksi (2026-12-18).
-- `003_auth_expand.sql`: File siap di repo; penerapan via HTTPS API dari sandbox terkena `POLICY_DECISION_DENY` sehingga wajib dijalankan manual di Supabase SQL Editor (lihat `APPLY_INSTRUCTIONS.txt` lengkap dengan probe SQL live `claim_nonce` & `consume_ws_ticket`).
-- WO-0.6 (Log Cloudflare): BERSIH (nonaktif sejak awal).
-- WO-0.7 (Rotasi Rahasia): Ditangani paralel oleh pemilik di luar sandbox.
+## Commit Gelombang D (`tricore-nexus`, `a535683..HEAD`)
+- `5cdab21` — **WO-2.6 (B1, B2):** Mode CONTRACT di `functions/v1/_middleware.ts` (hapus HMAC v1, `?token=`, `?ts=&sig=`, fallback raw bearer; batasi `X-Biolab-Token` hanya pada `/v1/biolab-sync` & `/v1/biolab-chat`, lainnya `403`).
+- `f4868db` — **WO-3.1..3.6 (C1, C2, F4):** `functions/lib/privacy-policy.ts`, `functions/lib/provider-gate.ts` (toggle `PRIVACY_GATE_MODE`: `enforce` default / `log-only`), klasifikasi kesehatan server-side tanpa syarat kata "saya", wiring penuh ke `provider-calls.ts`, `chat-run.ts`, `chat-stream-engine.ts`, `cognitive.ts`, `nexus-stream.ts`, serta `safeWorkersAiRun`.
+- `6bff380` — **WO-3.7 (C4):** `functions/lib/push-privacy.ts`, pengerasan `push-notify.ts`, `cron-worker/index.ts`, dan `biolab-sync.ts` (hapus angka biometrik mentah, enkripsi token bot Telegram AES-256-GCM fail-closed, anti-SSRF webhook HTTPS, `GET /v1/push-notify` ter-masking).
+- `27f00ec` — Aktifkan **6/6 Probe E**, **Probe G CONTRACT**, serta suite `tests/gelombang_d_privacy_push.test.mjs` (anti-bypass scan statis, policy/gate, `PRIVACY_GATE_MODE`, WO-3.7).
 
-## Daftar Sub-Langkah Gelombang C
-- [x] WO-8.6 (`gayuh_personal_biolab`): Enkripsi penuh `age` di `pipeline/github_backup.py`, guard wajib `AGE_PUBLIC_KEY`, blokir plaintext `.db`/`.vault_key`/`seedData.ts`/log/zip, uji roundtrip enkripsi-dekripsi `age` lokal PASS.
-- [x] WO-2.1 & WO-2.2 (`tricore-nexus`): Kontrak `functions/lib/auth-v2.ts` (`!Number.isFinite`), vektor JSON bersama identik TS & Kotlin (`hmac_v2_vectors.json`), migrasi aditif `supabase/migrations/003_auth_expand.sql`.
-- [x] WO-2.3, WO-2.4, WO-2.4a (`tricore-nexus`): Mode EXPAND di `_middleware.ts` (HMAC v2 + `claim_nonce`, `device_tokens` + `scopeAllows`, `POST /v1/ws-ticket` + `consume_ws_ticket` atomik, legacy auth tetap diterima sementara dengan log `legacy_auth_used`).
-- [x] WO-2.7, WO-2.8, WO-2.9 (`tricore-nexus`): `presign-upload.ts` (25 MiB, allowlist MIME, TTL <=900s), `execute-action.ts` (token aksi sekali pakai via `claim_nonce`, teks penuh `SAVE_HABIT`, allowlist URL webhook anti-SSRF), `vault-aes.ts` AES-256-GCM terpadu (`v2:<kid>:<iv>:<ct>` + AAD + baca legacy `iv:ct`).
-- [x] WO-7.1 & B9 Fail-Closed (`nexus-synapse`): `SynapseVoiceAndCloud.kt` (HMAC v2 cocok payload OkHttp, hapus fallback raw bearer, WebSocket via `POST /v1/ws-ticket`), `MainActivity.kt` & `SynapseProactiveCoachWorker.kt` (tolak fallback `SharedPreferences` plaintext), `HmacV2VectorTest.kt`.
+## Hasil Verifikasi Akhir
+- `tsc --noEmit`: **PASS (0 error)**
+- `npm test`: **47 tes: 42 pass, 0 fail, 5 todo** (tersisa hanya item Fase 4: Probe A, B, C, C2, D)
+- `gitleaks protect --staged`: **0 leak**
+- Anti-bypass grep URL AI di `functions/` & `cron-worker/`: **0 di luar `functions/lib/provider-gate.ts`**
 
-## NEXT_STEP (Instruksi Persis untuk Sesi Lanjutan)
-Tunggu pemilik apply patch, jalankan migrasi `003_auth_expand.sql` + probe live di Supabase SQL Editor, deploy Expand, bangun & uji APK `nexus-synapse` di HP fisik (3 fitur utama), lalu balas **`LANJUT`** untuk masuk **Gelombang D** (Mode CONTRACT / hapus auth v1).
+## Patch Modular Terpisah (`biolab-sovereign-android`, basis `9c811ee`)
+- `patches/biolab-sovereign-android/0001-b9-hardware-keystore-fail-closed.patch`
+- `patches/biolab-sovereign-android/0002-c3-block-direct-gemini-health-data.patch`
+- `patches/biolab-sovereign-android/README.md`
