@@ -167,7 +167,9 @@ export async function runChatTurn150(
   const isScannedVisualPdf161 =
     r2Attachment?.kind === "pdf" && (!r2Attachment.extractedText || r2Attachment.extractedText.trim().length < 35);
   const effectivePrimaryId161: SpecialistId =
-    isScannedVisualPdf161 && route.primaryId.startsWith("gpt-") ? "claude-haiku-5-5" : route.primaryId;
+    isScannedVisualPdf161 && route.primaryId.startsWith("gpt-") && !anthCapReached
+      ? "claude-haiku-5-5"
+      : route.primaryId;
 
   const byId = new Map(ctx.candidates.map((c) => [c.model_id, c]));
   const ordered: RuntimeCandidate[] = [];
@@ -178,7 +180,7 @@ export async function runChatTurn150(
   }
   for (const c of ctx.candidates) {
     if (effectivePrivate && c.provider === "gemini") continue;
-    if (c.model_id === "claude-sonnet-5-5" && effectivePrimaryId161 !== "claude-sonnet-5-5") continue;
+    if ((c.model_id === "claude-sonnet-5-5" || c.model_id === "gpt-6.2-sol") && c.model_id !== effectivePrimaryId161) continue;
     if (!ordered.some((o) => o.model_id === c.model_id)) ordered.push(c);
   }
 

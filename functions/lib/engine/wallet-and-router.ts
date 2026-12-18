@@ -129,7 +129,10 @@ export async function getActiveCandidates142(env: V142Env): Promise<RuntimeCandi
     );
     for (const r of rows) {
       if (!r.encrypted_key || r.detected_tier === "EXHAUSTED") continue;
-      if (r.cooldown_until && Date.parse(r.cooldown_until) < Date.now()) {
+      if (r.cooldown_until && Date.parse(r.cooldown_until) > Date.now()) {
+        continue;
+      }
+      if (r.cooldown_until && Date.parse(r.cooldown_until) <= Date.now()) {
         // Auto-clear expired cooldown asynchronously
         sbUpdate142(env, "provider_vault", `provider=eq.${encodeURIComponent(r.provider)}`, {
           cooldown_until: null,

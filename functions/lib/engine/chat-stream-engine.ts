@@ -380,7 +380,7 @@ export async function streamChatTurn160(
   }
   for (const c of ctx.candidates) {
     if (effectivePrivate && c.provider === "gemini") continue;
-    if (c.model_id === "claude-sonnet-5-5" && route.primaryId !== "claude-sonnet-5-5") continue;
+    if ((c.model_id === "claude-sonnet-5-5" || c.model_id === "gpt-6.2-sol") && c.model_id !== route.primaryId) continue;
     if (!ordered.some((o) => o.model_id === c.model_id)) ordered.push(c);
   }
 

@@ -209,7 +209,10 @@ export async function resolveCouncilRoster(
     const byProv = new Map<string, { plain: string; tier: string; ratio: number }>();
     for (const vr of vaultRows) {
       if (!vr.encrypted_key || vr.detected_tier === "EXHAUSTED") continue;
-      if (vr.cooldown_until && Date.parse(vr.cooldown_until) < Date.now()) {
+      if (vr.cooldown_until && Date.parse(vr.cooldown_until) > Date.now()) {
+        continue;
+      }
+      if (vr.cooldown_until && Date.parse(vr.cooldown_until) <= Date.now()) {
         sbUpdate(env, "provider_vault", `provider=eq.${encodeURIComponent(vr.provider)}`, {
           cooldown_until: null,
           updated_at: new Date().toISOString(),
@@ -277,12 +280,16 @@ export async function resolveCouncilRoster(
     candidates.find((c) => c.provider !== lead.provider) ??
     workersFallback;
 
-  const leadFallbacks = candidates.filter((c) => c.model_id !== lead.model_id && c.provider !== "gemini");
+  const isTier2Model = (id: string) => id === "claude-sonnet-5-5" || id === "gpt-6.2-sol";
+  const leadFallbacks = candidates.filter(
+    (c) => c.model_id !== lead.model_id && c.provider !== "gemini" && !isTier2Model(c.model_id)
+  );
   const criticFallbacks = [
     ...candidates.filter(
       (c) =>
         c.model_id !== crossProviderCritic.model_id &&
         c.model_id !== lead.model_id &&
+        !isTier2Model(c.model_id) &&
         c.provider !== lead.provider &&
         (c.provider === "claude" || c.provider === "openai")
     ),
@@ -290,10 +297,15 @@ export async function resolveCouncilRoster(
       (c) =>
         c.model_id !== crossProviderCritic.model_id &&
         c.model_id !== lead.model_id &&
+        !isTier2Model(c.model_id) &&
         c.provider === lead.provider
     ),
     ...candidates.filter(
-      (c) => c.model_id !== crossProviderCritic.model_id && c.model_id !== lead.model_id && c.provider === "gemini"
+      (c) =>
+        c.model_id !== crossProviderCritic.model_id &&
+        c.model_id !== lead.model_id &&
+        !isTier2Model(c.model_id) &&
+        c.provider === "gemini"
     ),
   ];
 
