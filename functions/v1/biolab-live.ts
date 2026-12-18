@@ -214,7 +214,7 @@ export const onRequestGet: PagesFunction<V142Env, any, V142ReqData> = async (con
 
           const postRace = await Promise.race([
             Promise.all([
-              !out.zero_pii_firewall && !isDelOp ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve(),
+              surf !== "incognito_zero_pii" && !out.zero_pii_firewall && !isDelOp ? recordWorkingTurnKv150(env, q, out.answer, out.lead_model) : Promise.resolve(),
               surf !== "incognito_zero_pii" && !memDone.saved && !isDelOp
                 ? captureEpisodicConversation170(env, q, out.answer, out.lead_model, surf)
                 : Promise.resolve({ captured: false }),

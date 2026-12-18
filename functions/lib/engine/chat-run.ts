@@ -153,17 +153,6 @@ export async function runChatTurn150(
       .join("\n\n") || null;
 
   const anthCapReached = await isAnthropicDailyAutoCapReached190(env);
-  const route = routeModel150(
-    params.prompt,
-    params.preferredModel,
-    params.source,
-    params.history,
-    ctx.lastStickyModel,
-    ctx.lastStickyAgeMs,
-    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf")),
-    prelimPrivate,
-    anthCapReached
-  );
   const dataClass = classifyDataServerSide({
     prompt: params.prompt,
     extraContext: mergedExtraContext180,
@@ -172,7 +161,18 @@ export async function runChatTurn150(
     hasVaultContext: Boolean(ctx.staticMemoryText || ctx.dynamicMemoryText),
     clientSurface: params.surface,
   });
-  const effectivePrivate = (route.isPrivate || dataClass !== "umum") && !isIncognito;
+  const route = routeModel150(
+    params.prompt,
+    params.preferredModel,
+    params.source,
+    params.history,
+    ctx.lastStickyModel,
+    ctx.lastStickyAgeMs,
+    Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf")),
+    prelimPrivate || dataClass !== "umum",
+    anthCapReached
+  );
+  const effectivePrivate = route.isPrivate || dataClass !== "umum";
 
   const isScannedVisualPdf161 =
     r2Attachment?.kind === "pdf" && (!r2Attachment.extractedText || r2Attachment.extractedText.trim().length < 35);
@@ -184,7 +184,7 @@ export async function runChatTurn150(
   const byId = new Map(ctx.candidates.map((c) => [c.model_id, c]));
   const ordered: RuntimeCandidate[] = [];
   const pCand = byId.get(effectivePrimaryId161);
-  if (pCand) ordered.push(pCand);
+  if (pCand && !(effectivePrivate && pCand.provider === "gemini")) ordered.push(pCand);
   if (route.tier === "TIER_0_GEMINI_FREE" && byId.has("workers-llama-70b") && !ordered.some((o) => o.model_id === "workers-llama-70b")) {
     ordered.push(byId.get("workers-llama-70b")!);
   }
@@ -199,7 +199,7 @@ export async function runChatTurn150(
       prompt: params.prompt,
       source: params.source,
       isHealthSurface,
-      effectivePrivate,
+      effectivePrivate: effectivePrivate && !isIncognito,
       staticMemoryText: ctx.staticMemoryText,
       dynamicMemoryText: ctx.dynamicMemoryText,
       bioText: ctx.bioText,
