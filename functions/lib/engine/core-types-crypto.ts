@@ -1,3 +1,4 @@
+import { decryptVaultSecret, encryptVaultSecret } from "../vault-aes";
 import { isAllowedPublicR2Key160 } from "../r2-vision-pdf-v160";
 
 export interface V142Env {
@@ -15,6 +16,9 @@ export interface V142ReqData {
   [key: string]: unknown;
   rawBody: string;
   authMode: "HMAC" | "BIOLAB_TOKEN" | "SIGNED_URL" | "OPTIONS";
+  authVersion?: string;
+  authSubject?: string;
+  tokenScopes?: string[];
   verifiedTimestamp?: number;
 }
 
@@ -136,18 +140,11 @@ export async function verifyR2Token142(
 }
 
 export async function encryptSecret142(masterHex: string, plain: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", hexToBytes142(masterHex), { name: "AES-GCM" }, false, ["encrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(plain.trim()));
-  return `${bytesToHex142(iv)}:${bytesToHex142(new Uint8Array(ct))}`;
+  return encryptVaultSecret(masterHex, plain);
 }
 
 export async function decryptSecret142(masterHex: string, payload: string): Promise<string> {
-  const [ivHex, ctHex] = payload.split(":");
-  if (!ivHex || !ctHex) throw new Error("Bad encrypted_key");
-  const key = await crypto.subtle.importKey("raw", hexToBytes142(masterHex), { name: "AES-GCM" }, false, ["decrypt"]);
-  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: hexToBytes142(ivHex) }, key, hexToBytes142(ctHex));
-  return dec.decode(pt);
+  return decryptVaultSecret(masterHex, payload);
 }
 
 export function normalizeScope150(rawScope?: string | null, textHint = ""): CanonicalScope {
