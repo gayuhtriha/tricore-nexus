@@ -50,7 +50,7 @@ test("WO-2.3/2.4/2.4a: _middleware.ts wires claim_nonce, consume_ws_ticket (no K
   assert.match(mw, /scopeAllows\(row\.scopes,\s*required\)/);
   assert.match(mw, /INSUFFICIENT_SCOPE/);
   assert.match(mw, /status:\s*403/);
-  assert.match(mw, /legacy_auth_used/);
+  assert.doesNotMatch(mw, /legacy_auth_used/, "legacy_auth_used removed in WO-2.6 CONTRACT mode");
 });
 
 test("WO-2.4a: ws-ticket.ts stores only SHA-256 hash in ws_tickets with 60s TTL", () => {
