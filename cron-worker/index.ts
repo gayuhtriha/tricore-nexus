@@ -638,7 +638,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
     collectExpiredR2Uploads(env),
   ]);
   await Promise.allSettled([
-    hardPurgeInactiveVault161(env as any),
+    ((env as any).HARD_PURGE_ENABLED === "1" ? hardPurgeInactiveVault161(env as any) : Promise.resolve({ skipped: true, reason: "HARD_PURGE_DISABLED_BY_DEFAULT" })),
     syncSystemEntitiesAndModels161(env as any),
   ]);
 

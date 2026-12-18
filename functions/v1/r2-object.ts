@@ -38,6 +38,9 @@ export const onRequestGet: PagesFunction<Env, any, NexusRequestData> = async (co
   headers.set("Content-Length", String(obj.size));
   headers.set("ETag", obj.httpEtag);
   headers.set("Cache-Control", "private, max-age=3600");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Disposition", "attachment");
+  headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
 
   return new Response(obj.body, { status: 200, headers });
 };
@@ -57,6 +60,9 @@ export const onRequestHead: PagesFunction<Env, any, NexusRequestData> = async (c
   head.writeHttpMetadata(headers);
   headers.set("Content-Length", String(head.size));
   headers.set("ETag", head.httpEtag);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Disposition", "attachment");
+  headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
   return new Response(null, { status: 200, headers });
 };
 
