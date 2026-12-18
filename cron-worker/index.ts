@@ -11,6 +11,7 @@ import {
 } from "../functions/lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert, sbSelect, sbUpdate } from "../functions/lib/supabase";
 import type { Env } from "../functions/lib/types";
+import { logSwallowed } from "../functions/lib/engine/log-swallowed";
 
 const BIOLAB_CRONS = new Set(["45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"]);
 const R2_UPLOADS_TTL_MS = 30 * 86_400_000; // 30-day TTL strictly for temporary uploads/*
@@ -121,7 +122,7 @@ async function sendConfiguredPush(
       });
       if (r.ok) sent++;
     }
-  } catch {}
+  } catch (err) { logSwallowed("index:L125", err); }
   return sent;
 }
 
@@ -140,7 +141,7 @@ async function maybeRunWeeklyRetrievalEval(
   try {
     const rawPrev = await env.NEXUS_KV.get(WEEKLY_EVAL_KV_KEY);
     if (rawPrev) prevState = JSON.parse(rawPrev);
-  } catch {}
+  } catch (err) { logSwallowed("index:L144", err); }
 
   const lastRanMs = prevState?.ran_at ? Date.parse(String(prevState.ran_at)) : 0;
   const ageMs = lastRanMs > 0 ? nowMs - lastRanMs : Number.POSITIVE_INFINITY;
@@ -226,7 +227,7 @@ async function maybeRunWeeklyRetrievalEval(
       `Peringatan Retrieval Memori Nexus (precision@5=${ev.precision_at_5})`,
       `Evaluasi mingguan mendeteksi penurunan kualitas atau latensi indeks pgvector: precision@5=${ev.precision_at_5} (${ev.hits_at_5}/${ev.total_cases}), p95=${ev.p95_ms} ms.`,
       "https://tricore-nexus.pages.dev"
-    ).catch(() => {});
+    ).catch((err) => logSwallowed("index:L230", err));
   }
 
   return {
@@ -267,7 +268,7 @@ async function buildAndPublishProactiveBriefing(
     ]);
     if (snapObj) snap = (await snapObj.json()) as Record<string, any>;
     if (kvRaw) kvState = JSON.parse(kvRaw);
-  } catch {}
+  } catch (err) { logSwallowed("index:L271", err); }
 
   const kes = snap?.kesiapan || {};
   const tid = snap?.pelatihTidur || {};
@@ -423,7 +424,7 @@ async function dispatchBiolabSync(
           }
         }
       }
-    } catch {}
+    } catch (err) { logSwallowed("index:L427", err); }
   }
 
   const res = await fetch(
@@ -470,7 +471,7 @@ async function dispatchBiolabSync(
       },
       resolved: ok,
     });
-  } catch {}
+  } catch (err) { logSwallowed("index:L474", err); }
 
   return {
     ran_at: new Date().toISOString(),
@@ -495,7 +496,7 @@ async function collectExpiredR2Uploads(env: Env): Promise<number> {
         deleted++;
       }
     }
-  } catch {}
+  } catch (err) { logSwallowed("index:L499", err); }
   return deleted;
 }
 
@@ -583,7 +584,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
           existingSummary = prev.summary;
         }
       }
-    } catch {}
+    } catch (err) { logSwallowed("index:L587", err); }
 
     if (!existingSummary) {
       try {
@@ -606,7 +607,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
             biolab_dashboard_url: "https://gayuh-biolab.pages.dev",
           };
         }
-      } catch {}
+      } catch (err) { logSwallowed("index:L610", err); }
     }
 
     summaryPreserved = Boolean(existingSummary);
@@ -697,7 +698,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
 
       await sbUpdate(env, "system_audit_ledger", `id=eq.${item.id}`, { resolved: true });
       dlqRecovered++;
-    } catch {}
+    } catch (err) { logSwallowed("index:L701", err); }
   }
 
   await logAuditLedger(env, {
@@ -859,7 +860,7 @@ export default {
       try {
         const parsed = rawBody ? JSON.parse(rawBody) : {};
         forceEval = Boolean(parsed?.force_eval);
-      } catch {}
+      } catch (err) { logSwallowed("index:L863", err); }
 
       const result = await runMaintenanceCycle(env, forceEval ? "manual_forced_eval" : "manual_probe", forceEval);
       return new Response(JSON.stringify({ ok: true, version: "1.7.0", result }), {

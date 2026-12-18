@@ -3,6 +3,7 @@ import { sha256Hex } from "../lib/crypto";
 import { backfillBiolabHistoryFromR2_160, composeHolisticProactiveCoach170, upsertSingleDailyBiolabVector170 } from "../lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert } from "../lib/supabase";
 import type { Env, NexusRequestData } from "../lib/types";
+import { logSwallowed } from "../lib/engine/log-swallowed";
 
 interface BiolabSummaryMeta {
   sync_id?: number;
@@ -149,7 +150,7 @@ async function dispatchProactivePush(
       });
       if (r.ok) sent++;
     }
-  } catch {}
+  } catch (err) { logSwallowed("biolab-sync:L153", err); }
   return { sent };
 }
 

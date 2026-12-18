@@ -8,6 +8,7 @@ import {
   type V142Env,
 } from "./core-types-crypto";
 import { sbSelect142, sbUpdate142 } from "./supabase-embed";
+import { logSwallowed } from "./log-swallowed";
 
 /* =========================================================================
    UNIVERSAL LLM-AGNOSTIC SOVEREIGN VECTOR MEMORY CONSTITUTION (v1.6.0)
@@ -133,14 +134,14 @@ export async function getActiveCandidates142(env: V142Env): Promise<RuntimeCandi
         sbUpdate142(env, "provider_vault", `provider=eq.${encodeURIComponent(r.provider)}`, {
           cooldown_until: null,
           updated_at: new Date().toISOString(),
-        }).catch(() => {});
+        }).catch((err) => logSwallowed("wallet-and-router:L137", err));
       }
       try {
         const plain = await decryptSecret142(env.MASTER_VAULT_KEY, r.encrypted_key);
         if (plain) byProv.set(r.provider, { key: plain, tier: r.detected_tier || "HYBRID_CREDITS" });
-      } catch {}
+      } catch (err) { logSwallowed("wallet-and-router:L142", err); }
     }
-  } catch {}
+  } catch (err) { logSwallowed("wallet-and-router:L144", err); }
 
   const specs: Array<{ id: SpecialistId; prov: "claude" | "openai" | "gemini" }> = [
     { id: "claude-haiku-5-5", prov: "claude" },
@@ -261,7 +262,7 @@ export async function recordWalletTelemetry160(
     };
 
     await env.NEXUS_KV.put("WALLET_TELEMETRY_V14", JSON.stringify(next));
-  } catch {}
+  } catch (err) { logSwallowed("wallet-and-router:L265", err); }
 }
 
 const KU_STOP = new Set([

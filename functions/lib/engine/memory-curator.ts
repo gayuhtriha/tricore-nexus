@@ -12,6 +12,7 @@ import { PHONE_TOKEN_SCRUB_RE, getActiveCandidates142, hasKuPossessive } from ".
 import { parseHabitMeta150 } from "./biolab-distiller";
 import { callOneModel142 } from "./provider-calls";
 import { encodeToonTable190 } from "./toon-and-compactor";
+import { logSwallowed } from "./log-swallowed";
 
 const HYPOTHETICAL_GATE_RE =
   /^\s*(?:misal(?:nya|kan)?|seandainya|andai\s*kata|umpama(?:nya)?|anggap(?:lah)?|contoh(?:nya)?\s+kalau|kalau\s+misalnya|pura-pura)\b/i;
@@ -145,7 +146,7 @@ export async function runEpistemicMemoryLifecycle150(
           embedding: vecStr,
         },
         "content_hash"
-      ).catch(() => {});
+      ).catch((err) => logSwallowed("memory-curator:L149", err));
     }
     return { saved: true, opSummary: ["EPISODIC_NOTE"], facts: [cleanEp] };
   }
@@ -205,7 +206,7 @@ export async function runEpistemicMemoryLifecycle150(
         try {
           const parsed = JSON.parse(m[0]);
           if (Array.isArray(parsed?.operations)) ops = parsed.operations;
-        } catch {}
+        } catch (err) { logSwallowed("memory-curator:L209", err); }
       }
     }
   }
@@ -265,7 +266,7 @@ export async function runEpistemicMemoryLifecycle150(
         const matchId = item?.target_id && String(h.id) === String(item.target_id);
         const matchKw = kws.length > 0 && kws.some((kw: string) => meta.cleanFact.toLowerCase().includes(kw));
         if (matchId || matchKw) {
-          await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: nowIso }).catch(() => {});
+          await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: nowIso }).catch((err) => logSwallowed("memory-curator:L269", err));
         }
       }
       for (const v of existingVaultNotes) {
@@ -274,12 +275,12 @@ export async function runEpistemicMemoryLifecycle150(
           await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, {
             is_active: false,
             structured_data: { ...(v.structured_data || {}), invalid_at: nowIso },
-          }).catch(() => {});
+          }).catch((err) => logSwallowed("memory-curator:L278", err));
         }
       }
       if (kws.length > 0) {
         const orClauses = kws.map((kw) => `title.ilike.*${encodeURIComponent(kw)}*,distilled_summary.ilike.*${encodeURIComponent(kw)}*`).join(",");
-        await sbUpdate142(env, "vault_items", `is_active=eq.true&category=neq.BIOLAB_REPORT&or=(${orClauses})`, { is_active: false }).catch(() => {});
+        await sbUpdate142(env, "vault_items", `is_active=eq.true&category=neq.BIOLAB_REPORT&or=(${orClauses})`, { is_active: false }).catch((err) => logSwallowed("memory-curator:L283", err));
         try {
           const [optRaw, wbRaw] = await Promise.all([
             env.NEXUS_KV.get("OPTIMISTIC_RECENT_FACTS_V15"),
@@ -297,7 +298,7 @@ export async function runEpistemicMemoryLifecycle150(
             );
             await env.NEXUS_KV.put("SYNAPSE_WORKING_BUFFER_V15", JSON.stringify(wbArr));
           }
-        } catch {}
+        } catch (err) { logSwallowed("memory-curator:L301", err); }
       }
       opSummary.push("DELETE_TOPIC");
       continue;
@@ -315,7 +316,7 @@ export async function runEpistemicMemoryLifecycle150(
           rule_statement: `${prefix} ${meta.cleanFact}`,
           confidence: nextConf,
           updated_at: nowIso,
-        }).catch(() => {});
+        }).catch((err) => logSwallowed("memory-curator:L319", err));
         opSummary.push(`CORROBORATE:${canonTopic}:v${nextVer}`);
         savedFacts.push(meta.cleanFact);
       }
@@ -357,7 +358,7 @@ export async function runEpistemicMemoryLifecycle150(
     const preservePin = !hasProbeMarker && (anyOldPinned || rawPrompt.includes("[PINNED]"));
 
     for (const oldH of matchingOldHabits) {
-      await sbUpdate142(env, "user_habits", `id=eq.${oldH.id}`, { active: false, updated_at: nowIso }).catch(() => {});
+      await sbUpdate142(env, "user_habits", `id=eq.${oldH.id}`, { active: false, updated_at: nowIso }).catch((err) => logSwallowed("memory-curator:L361", err));
     }
 
     const finalRuleStmt = `${preservePin ? "[PINNED] " : ""}[topik:${topicKey}] [v${nextVersion}] ${rawFact}`;
@@ -367,7 +368,7 @@ export async function runEpistemicMemoryLifecycle150(
       confidence: nextConf,
       active: true,
       updated_at: nowIso,
-    }).catch(() => {});
+    }).catch((err) => logSwallowed("memory-curator:L371", err));
 
     const vecStr = await embed1024Str150(env, `[${scope}] ${title}. ${rawFact}`);
     let newVaultId: string | null = null;
@@ -420,7 +421,7 @@ export async function runEpistemicMemoryLifecycle150(
             invalid_at: nowIso,
             superseded_by: newVaultId,
           },
-        }).catch(() => {});
+        }).catch((err) => logSwallowed("memory-curator:L424", err));
       }
     }
 
@@ -437,7 +438,7 @@ export async function runEpistemicMemoryLifecycle150(
       const prev = prevRaw ? (JSON.parse(prevRaw) as Array<{ topicKey: string; scope: string; fact: string; ts: number }>) : [];
       const filteredPrev = prev.filter((p) => Date.now() - p.ts < 600_000 && !optimisticBatch.some((n) => n.topicKey === p.topicKey));
       await env.NEXUS_KV.put("OPTIMISTIC_RECENT_FACTS_V15", JSON.stringify([...optimisticBatch, ...filteredPrev].slice(0, 15)));
-    } catch {}
+    } catch (err) { logSwallowed("memory-curator:L441", err); }
   }
 
   return { saved: savedFacts.length > 0, opSummary, facts: savedFacts };
