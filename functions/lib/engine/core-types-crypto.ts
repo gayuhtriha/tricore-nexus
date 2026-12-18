@@ -10,6 +10,7 @@ export interface V142Env {
   DEVICE_HMAC_SECRET: string;
   MASTER_VAULT_KEY: string;
   BIOLAB_SYNC_TOKEN: string;
+  PRIVACY_GATE_MODE?: string;
 }
 
 export interface V142ReqData {

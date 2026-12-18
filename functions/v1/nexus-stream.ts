@@ -24,6 +24,7 @@ import {
   wrapUntrustedInput,
 } from "../lib/cognitive";
 import { createActionToken, sha256Hex } from "../lib/crypto";
+import { classifyDataServerSide } from "../lib/privacy-policy";
 import { resolveR2Attachment160 } from "../lib/r2-vision-pdf-v160";
 import { logAuditLedger, sbInsert, sbRpc, sbSelect, sbUpdate } from "../lib/supabase";
 import { runAsymmetricSynthesis } from "../lib/synthesis";
@@ -264,6 +265,15 @@ ATURAN KEAMANAN & INTEGRITAS:
 
       const leadUser = `KONTEKS TERPADU:\n${contextDigest}\n\nINPUT PENGGUNA:\n${shieldedInput}`;
 
+      const councilDataClass = classifyDataServerSide({
+        prompt: rawPrompt,
+        extraContext: contextDigest,
+        hasAttachment: Boolean(r2Attachment),
+        hasBioContext: Boolean(unified?.bio || fullSovereignCtx?.bioText),
+        hasVaultContext: !isIncognito,
+        clientSurface: isIncognito ? "incognito_zero_pii" : "nexus_council",
+      });
+
       // Stage 1: Run Frontier Lead with generous 2,400-token ceiling + strict JSON mode (0% truncation!)
       const leadOut = await callCognitiveModel(
         env,
@@ -272,7 +282,7 @@ ATURAN KEAMANAN & INTEGRITAS:
         leadUser,
         2400,
         r2Attachment,
-        { jsonMode: true, fallbackModels: roster.leadFallbacks }
+        { jsonMode: true, fallbackModels: roster.leadFallbacks, dataClass: councilDataClass }
       );
 
       const parsed = extractJsonObject(leadOut.text) || {};
@@ -336,7 +346,7 @@ Tulis tepat 3 poin verifikasi/koreksi/trade-off tajam bernomor (1..3) dalam Baha
             criticUser,
             460,
             r2Attachment,
-            { jsonMode: false, fallbackModels: roster.criticFallbacks }
+            { jsonMode: false, fallbackModels: roster.criticFallbacks, dataClass: councilDataClass }
           )
         : null;
 

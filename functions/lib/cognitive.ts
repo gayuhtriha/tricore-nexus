@@ -1,4 +1,6 @@
 import { decryptVaultSecret } from "./crypto";
+import { inferCandidateTier, type DataClass } from "./privacy-policy";
+import { callGatedProviderHttp, PrivacyGateError, safeWorkersAiRun } from "./provider-gate";
 import type { R2Attachment160 } from "./r2-vision-pdf-v160";
 import { sbSelect, sbUpdate } from "./supabase";
 import type {
@@ -376,7 +378,8 @@ async function trySingleFrontierCall161(
   augmentedUserPrompt: string,
   maxTokens: number,
   attachment?: R2Attachment160 | null,
-  jsonMode = false
+  jsonMode = false,
+  dataClass: DataClass = "pribadi"
 ): Promise<{
   text: string;
   usedModelId: string;
@@ -385,6 +388,9 @@ async function trySingleFrontierCall161(
   completionTokens: number;
 } | null> {
   if (!model.api_key || model.provider === "workers_ai") return null;
+
+  const explicitTier = inferCandidateTier(model);
+  const hasInlineImage = Boolean(attachment?.kind === "image" && attachment.base64);
 
   try {
     if (model.provider === "gemini") {
@@ -404,19 +410,22 @@ async function trySingleFrontierCall161(
           };
           if (jsonMode) genCfg.responseMimeType = "application/json";
 
-          return await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mId)}:generateContent`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "x-goog-api-key": model.api_key! },
-              body: JSON.stringify({
-                systemInstruction: { parts: [{ text: systemPrompt }] },
-                contents: [{ role: "user", parts }],
-                generationConfig: genCfg,
-              }),
-              signal: ctrl.signal,
-            }
-          );
+          return await callGatedProviderHttp({
+            env,
+            dataClass,
+            provider: "gemini",
+            explicitTier,
+            apiKey: model.api_key!,
+            modelId: mId,
+            hasInlineImage,
+            signal: ctrl.signal,
+            purpose: "cognitive:gemini",
+            body: {
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: "user", parts }],
+              generationConfig: genCfg,
+            },
+          });
         } finally {
           clearTimeout(timer);
         }
@@ -474,20 +483,23 @@ async function trySingleFrontierCall161(
 
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        resp = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": model.api_key,
-            "anthropic-version": "2023-06-01",
-          },
-          body: JSON.stringify({
-            model: sanitizeOutboundModelId170("claude", model.model_id),
+        const claudeModelId = sanitizeOutboundModelId170("claude", model.model_id);
+        resp = await callGatedProviderHttp({
+          env,
+          dataClass,
+          provider: "claude",
+          explicitTier,
+          apiKey: model.api_key,
+          modelId: claudeModelId,
+          hasInlineImage,
+          purpose: "cognitive:claude",
+          body: {
+            model: claudeModelId,
             max_tokens: maxTokens,
             output_config: { effort: "low" },
             system: sysField,
             messages: [{ role: "user", content: userContent }],
-          }),
+          },
         });
         if (resp.ok || (resp.status !== 429 && resp.status !== 500 && resp.status !== 529)) break;
         await new Promise((r) => setTimeout(r, 1100));
@@ -516,10 +528,6 @@ async function trySingleFrontierCall161(
     }
 
     if (model.provider === "openai" || model.provider === "openrouter_fallback") {
-      const endpoint =
-        model.provider === "openai"
-          ? "https://api.openai.com/v1/chat/completions"
-          : "https://openrouter.ai/api/v1/chat/completions";
       const isSol = model.model_id.includes("6.2");
       const userContent: any =
         attachment?.kind === "image" && attachment.base64
@@ -557,13 +565,16 @@ async function trySingleFrontierCall161(
 
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        resp = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${model.api_key}`,
-          },
-          body: JSON.stringify(payload),
+        resp = await callGatedProviderHttp({
+          env,
+          dataClass,
+          provider: model.provider,
+          explicitTier,
+          apiKey: model.api_key,
+          modelId: safeOpenAiId,
+          hasInlineImage,
+          purpose: `cognitive:${model.provider}`,
+          body: payload,
         });
         if (resp.ok || (resp.status !== 429 && resp.status !== 500 && resp.status !== 503)) break;
         await new Promise((r) => setTimeout(r, 320));
@@ -582,7 +593,8 @@ async function trySingleFrontierCall161(
         completionTokens: data?.usage?.completion_tokens || 140,
       };
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof PrivacyGateError) return null;
     return null;
   }
   return null;
@@ -598,6 +610,7 @@ export async function callCognitiveModel(
   opts?: {
     jsonMode?: boolean;
     fallbackModels?: ScoredRuntimeModel[];
+    dataClass?: DataClass;
   }
 ): Promise<{
   text: string;
@@ -619,6 +632,7 @@ export async function callCognitiveModel(
       : userPrompt;
 
   const chain: ScoredRuntimeModel[] = [model, ...(opts?.fallbackModels || [])];
+  const dataClass: DataClass = opts?.dataClass ?? (attachment ? "lampiran" : "pribadi");
   for (const cand of chain) {
     const out = await trySingleFrontierCall161(
       env,
@@ -627,7 +641,8 @@ export async function callCognitiveModel(
       augmentedUserPrompt,
       maxTokens,
       attachment,
-      Boolean(opts?.jsonMode)
+      Boolean(opts?.jsonMode),
+      dataClass
     );
     if (out) {
       return {
@@ -637,17 +652,20 @@ export async function callCognitiveModel(
     }
   }
 
-  const res = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast" as any, {
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: augmentedUserPrompt },
-    ],
-    max_tokens: maxTokens,
-    temperature: 0.25,
-  })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-  const txt = res?.response || res?.choices?.[0]?.message?.content || "";
+  const w = await safeWorkersAiRun(
+    env,
+    {
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: augmentedUserPrompt },
+      ],
+      max_tokens: maxTokens,
+      temperature: 0.25,
+    },
+    "cognitive:callCognitiveModel"
+  );
   return {
-    text: String(txt).trim(),
+    text: w.ok ? w.text : "Layanan AI sementara sedang padat. Coba ulangi beberapa saat lagi.",
     usedModelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     degradedFallback: model.provider !== "workers_ai",
     promptTokens: 320,

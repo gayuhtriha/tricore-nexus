@@ -1,4 +1,6 @@
 import { sanitizeOutboundModelId170, wrapUntrustedDocument161 } from "../cognitive";
+import { inferCandidateTier, type DataClass } from "../privacy-policy";
+import { callGatedProviderHttp, PrivacyGateError, safeWorkersAiRun } from "../provider-gate";
 import type { R2Attachment160 } from "../r2-vision-pdf-v160";
 import type { RuntimeCandidate, V142Env } from "./core-types-crypto";
 
@@ -70,32 +72,38 @@ export async function callOneModel142(
   maxTokens: number,
   cacheKeySlug = "nexus-synapse-v160",
   attachment?: R2Attachment160 | null,
-  envForWorkersAi?: V142Env
+  envForWorkersAi?: V142Env,
+  dataClass: DataClass = "pribadi"
 ): Promise<{ text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null> {
   try {
     if ((cand.provider as string) === "workers_ai" || cand.model_id === "workers-llama-70b") {
-      if (!envForWorkersAi?.AI) return null;
       const combinedSys = semiStaticMemoryBioBlock.trim()
         ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
         : staticConstitutionBlock;
-      const wRes: any = await envForWorkersAi.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-        messages: [
-          { role: "system", content: combinedSys },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: Math.min(maxTokens, 1600),
-        temperature: 0.42,
-      });
-      const out = String(wRes?.response ?? wRes?.choices?.[0]?.message?.content ?? "").trim();
-      if (!out) return null;
+      const w = await safeWorkersAiRun(
+        envForWorkersAi || {},
+        {
+          messages: [
+            { role: "system", content: combinedSys },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: Math.min(maxTokens, 1600),
+          temperature: 0.42,
+        },
+        "provider-calls:callOneModel142"
+      );
+      if (!w.ok || !w.text) return null;
       return {
-        text: out,
+        text: w.text,
         usedModelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         promptTokens: Math.round((combinedSys.length + userPrompt.length) / 4),
         cachedTokens: 0,
-        completionTokens: Math.max(20, Math.round(out.length / 4)),
+        completionTokens: Math.max(20, Math.round(w.text.length / 4)),
       };
     }
+
+    const explicitTier = inferCandidateTier(cand);
+    const hasInlineImage = Boolean(attachment?.kind === "image" && attachment.base64);
 
     if (cand.provider === "claude") {
       const systemBlocks: Array<Record<string, unknown>> = [
@@ -108,22 +116,25 @@ export async function callOneModel142(
           cache_control: { type: "ephemeral" },
         });
       }
+      const modelId = sanitizeOutboundModelId170("claude", cand.model_id);
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        resp = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": cand.api_key,
-            "anthropic-version": "2023-06-01",
-          },
-          body: JSON.stringify({
-            model: sanitizeOutboundModelId170("claude", cand.model_id),
+        resp = await callGatedProviderHttp({
+          env: envForWorkersAi,
+          dataClass,
+          provider: "claude",
+          explicitTier,
+          apiKey: cand.api_key,
+          modelId,
+          hasInlineImage,
+          purpose: "callOneModel142:claude",
+          body: {
+            model: modelId,
             max_tokens: maxTokens,
             ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
             system: systemBlocks,
             messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
-          }),
+          },
         });
         if (resp.ok || (resp.status !== 429 && resp.status !== 500 && resp.status !== 529)) break;
         await new Promise((r) => setTimeout(r, 320));
@@ -143,8 +154,9 @@ export async function callOneModel142(
       const combinedLeadingSystem = semiStaticMemoryBioBlock.trim()
         ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
         : staticConstitutionBlock;
+      const modelId = sanitizeOutboundModelId170("openai", cand.model_id);
       const payload: Record<string, unknown> = {
-        model: sanitizeOutboundModelId170("openai", cand.model_id),
+        model: modelId,
         prompt_cache_key: cacheKeySlug,
         reasoning_effort: isSol ? "low" : "none",
         max_completion_tokens: maxTokens,
@@ -154,10 +166,16 @@ export async function callOneModel142(
         ],
       };
       if (!isSol) payload.temperature = 0.52;
-      const resp = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cand.api_key}` },
-        body: JSON.stringify(payload),
+      const resp = await callGatedProviderHttp({
+        env: envForWorkersAi,
+        dataClass,
+        provider: "openai",
+        explicitTier,
+        apiKey: cand.api_key,
+        modelId,
+        hasInlineImage,
+        purpose: "callOneModel142:openai",
+        body: payload,
       });
       if (!resp.ok) return null;
       const d: any = await resp.json();
@@ -181,19 +199,22 @@ export async function callOneModel142(
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 12_000);
         try {
-          const resp = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gm)}:generateContent`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "x-goog-api-key": cand.api_key },
-              body: JSON.stringify({
-                systemInstruction: { parts: [{ text: combinedSys }] },
-                contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
-                generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
-              }),
-              signal: ctrl.signal,
-            }
-          );
+          const resp = await callGatedProviderHttp({
+            env: envForWorkersAi,
+            dataClass,
+            provider: "gemini",
+            explicitTier,
+            apiKey: cand.api_key,
+            modelId: gm,
+            hasInlineImage,
+            signal: ctrl.signal,
+            purpose: "callOneModel142:gemini",
+            body: {
+              systemInstruction: { parts: [{ text: combinedSys }] },
+              contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
+              generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
+            },
+          });
           if (!resp.ok) continue;
           const d: any = await resp.json();
           const out = d?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("\n").trim() || "";
@@ -205,7 +226,8 @@ export async function callOneModel142(
             cachedTokens: d.usageMetadata?.cachedContentTokenCount || 0,
             completionTokens: d.usageMetadata?.candidatesTokenCount || 90,
           };
-        } catch {
+        } catch (err) {
+          if (err instanceof PrivacyGateError) return null;
           continue;
         } finally {
           clearTimeout(timer);
@@ -213,9 +235,9 @@ export async function callOneModel142(
       }
       return null;
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof PrivacyGateError) return null;
     return null;
   }
   return null;
 }
-

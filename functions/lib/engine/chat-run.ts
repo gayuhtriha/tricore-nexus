@@ -9,6 +9,8 @@ import {
   evaluateDeterministicMath180,
   readExternalLinksMultiPlatform180,
 } from "../native-tools-v180";
+import { classifyDataServerSide } from "../privacy-policy";
+import { safeWorkersAiRun } from "../provider-gate";
 import { resolveR2Attachment160 } from "../r2-vision-pdf-v160";
 import { type RuntimeCandidate, type SpecialistId, type V142Env } from "./core-types-crypto";
 import {
@@ -162,7 +164,15 @@ export async function runChatTurn150(
     prelimPrivate,
     anthCapReached
   );
-  const effectivePrivate = route.isPrivate && !isIncognito;
+  const dataClass = classifyDataServerSide({
+    prompt: params.prompt,
+    extraContext: mergedExtraContext180,
+    hasAttachment: Boolean(r2Attachment),
+    hasBioContext: Boolean(ctx.bioText),
+    hasVaultContext: Boolean(ctx.staticMemoryText || ctx.dynamicMemoryText),
+    clientSurface: params.surface,
+  });
+  const effectivePrivate = (route.isPrivate || dataClass !== "umum") && !isIncognito;
 
   const isScannedVisualPdf161 =
     r2Attachment?.kind === "pdf" && (!r2Attachment.extractedText || r2Attachment.extractedText.trim().length < 35);
@@ -211,7 +221,8 @@ export async function runChatTurn150(
       maxOut,
       cacheKeySlug,
       r2Attachment,
-      env
+      env,
+      dataClass
     );
     if (res) break;
   }
@@ -221,16 +232,20 @@ export async function runChatTurn150(
       r2Attachment?.extractedText
         ? `[LAMPIRAN R2 (${r2Attachment.r2Key})]:\n${r2Attachment.extractedText}\n\n${dynamicUserTurn}`
         : dynamicUserTurn;
-    const w: any = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-      messages: [
-        { role: "system", content: `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`.trim() },
-        { role: "user", content: fallbackPrompt },
-      ],
-      max_tokens: maxOut,
-      temperature: 0.4,
-    });
+    const w = await safeWorkersAiRun(
+      env,
+      {
+        messages: [
+          { role: "system", content: `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`.trim() },
+          { role: "user", content: fallbackPrompt },
+        ],
+        max_tokens: maxOut,
+        temperature: 0.4,
+      },
+      "chat-run:fallback"
+    );
     res = {
-      text: String(w?.response || w?.choices?.[0]?.message?.content || "Siap membantu."),
+      text: w.ok ? w.text : "Layanan AI sementara sedang padat. Coba ulangi beberapa saat lagi.",
       usedModelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       promptTokens: 280,
       cachedTokens: 0,

@@ -18,6 +18,7 @@ export interface Env {
   PROJECT_SLUG?: string;
   GITHUB_DISPATCH_TOKEN?: string;
   GITHUB_BIOLAB_REPO?: string;
+  PRIVACY_GATE_MODE?: string;
 }
 
 export interface NexusRequestData {
