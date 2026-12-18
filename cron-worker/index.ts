@@ -12,6 +12,7 @@ import {
 import { logAuditLedger, sbInsert, sbSelect, sbUpdate } from "../functions/lib/supabase";
 import type { Env } from "../functions/lib/types";
 import { logSwallowed } from "../functions/lib/engine/log-swallowed";
+import { decryptTelegramTokenFailClosed, sanitizePushPayloadText, validateSafeWebhookUrl } from "../functions/lib/push-privacy";
 
 const BIOLAB_CRONS = new Set(["45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"]);
 const R2_UPLOADS_TTL_MS = 30 * 86_400_000; // 30-day TTL strictly for temporary uploads/*
@@ -87,40 +88,50 @@ async function sendConfiguredPush(
     if (!rawCfg) return 0;
     const cfg = JSON.parse(rawCfg) as {
       ntfy_topic?: string;
-      telegram_bot_token?: string;
+      telegram_bot_token_enc?: string;
       telegram_chat_id?: string;
       webhook_url?: string;
     };
+    const safeBody = sanitizePushPayloadText(bodyText);
     if (cfg.ntfy_topic) {
       const topicClean = cfg.ntfy_topic.replace(/[^a-zA-Z0-9_-]/g, "");
       if (topicClean) {
         const r = await fetch(`https://ntfy.sh/${topicClean}`, {
           method: "POST",
           headers: { Title: title, Click: urlTarget, Tags: "heart_pulse,bell" },
-          body: bodyText,
+          body: safeBody,
         });
         if (r.ok) sent++;
       }
     }
-    if (cfg.telegram_bot_token && cfg.telegram_chat_id) {
-      const r = await fetch(`https://api.telegram.org/bot${cfg.telegram_bot_token}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: cfg.telegram_chat_id,
-          text: `*${title}*\n${bodyText}\n${urlTarget}`,
-          parse_mode: "Markdown",
-        }),
-      });
-      if (r.ok) sent++;
+    if (cfg.telegram_bot_token_enc && cfg.telegram_chat_id) {
+      try {
+        const botToken = await decryptTelegramTokenFailClosed(
+          env.MASTER_VAULT_KEY,
+          cfg.telegram_bot_token_enc
+        );
+        const r = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: cfg.telegram_chat_id,
+            text: `*${title}*\n${safeBody}\n${urlTarget}`,
+            parse_mode: "Markdown",
+          }),
+        });
+        if (r.ok) sent++;
+      } catch (err) { logSwallowed("cron:telegram_decrypt_or_send", err); }
     }
-    if (cfg.webhook_url && cfg.webhook_url.startsWith("https://")) {
-      const r = await fetch(cfg.webhook_url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, body: bodyText, url: urlTarget, ts: Date.now() }),
-      });
-      if (r.ok) sent++;
+    if (cfg.webhook_url) {
+      const check = validateSafeWebhookUrl(cfg.webhook_url);
+      if (check.ok && check.normalized) {
+        const r = await fetch(check.normalized, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, body: safeBody, url: urlTarget, ts: Date.now() }),
+        });
+        if (r.ok) sent++;
+      }
     }
   } catch (err) { logSwallowed("index:L125", err); }
   return sent;

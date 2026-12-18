@@ -2,6 +2,7 @@ import { computeBioInterruptionScore } from "../lib/cognitive";
 import { sha256Hex } from "../lib/crypto";
 import { backfillBiolabHistoryFromR2_160, composeHolisticProactiveCoach170, upsertSingleDailyBiolabVector170 } from "../lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert } from "../lib/supabase";
+import { decryptTelegramTokenFailClosed, sanitizePushPayloadText, validateSafeWebhookUrl } from "../lib/push-privacy";
 import type { Env, NexusRequestData } from "../lib/types";
 import { logSwallowed } from "../lib/engine/log-swallowed";
 
@@ -105,10 +106,11 @@ async function dispatchProactivePush(
     if (!rawCfg) return { sent: 0 };
     const cfg = JSON.parse(rawCfg) as {
       ntfy_topic?: string;
-      telegram_bot_token?: string;
+      telegram_bot_token_enc?: string;
       telegram_chat_id?: string;
       webhook_url?: string;
     };
+    const safeBody = sanitizePushPayloadText(bodyText);
 
     if (cfg.ntfy_topic) {
       const topicClean = cfg.ntfy_topic.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -120,35 +122,46 @@ async function dispatchProactivePush(
             Click: urlTarget,
             Tags: "heart_pulse,sparkles",
           },
-          body: bodyText,
+          body: safeBody,
         });
         if (r.ok) sent++;
       }
     }
 
-    if (cfg.telegram_bot_token && cfg.telegram_chat_id) {
-      const r = await fetch(
-        `https://api.telegram.org/bot${cfg.telegram_bot_token}/sendMessage`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            chat_id: cfg.telegram_chat_id,
-            text: `*${title}*\n${bodyText}\n${urlTarget}`,
-            parse_mode: "Markdown",
-          }),
-        }
-      );
-      if (r.ok) sent++;
+    if (cfg.telegram_bot_token_enc && cfg.telegram_chat_id) {
+      try {
+        const botToken = await decryptTelegramTokenFailClosed(
+          env.MASTER_VAULT_KEY,
+          cfg.telegram_bot_token_enc
+        );
+        const r = await fetch(
+          `https://api.telegram.org/bot${botToken}/sendMessage`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: cfg.telegram_chat_id,
+              text: `*${title}*\n${safeBody}\n${urlTarget}`,
+              parse_mode: "Markdown",
+            }),
+          }
+        );
+        if (r.ok) sent++;
+      } catch (err) {
+        logSwallowed("biolab-sync:telegram_decrypt_or_send", err);
+      }
     }
 
-    if (cfg.webhook_url && cfg.webhook_url.startsWith("https://")) {
-      const r = await fetch(cfg.webhook_url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, body: bodyText, url: urlTarget, ts: Date.now() }),
-      });
-      if (r.ok) sent++;
+    if (cfg.webhook_url) {
+      const check = validateSafeWebhookUrl(cfg.webhook_url);
+      if (check.ok && check.normalized) {
+        const r = await fetch(check.normalized, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, body: safeBody, url: urlTarget, ts: Date.now() }),
+        });
+        if (r.ok) sent++;
+      }
     }
   } catch (err) { logSwallowed("biolab-sync:L153", err); }
   return { sent };
