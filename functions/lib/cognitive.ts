@@ -591,10 +591,20 @@ async function trySingleFrontierCall161(
       }
       if (!resp) return null;
       await recordProviderRateState(env, model.provider, resp.headers, resp.status);
-      if (!resp.ok) return null;
+      if (!resp.ok) {
+        const errJson = (await resp.json().catch(() => null)) as any;
+        const errType = String(errJson?.error?.type || "http_error").slice(0, 48);
+        const errMsg = String(errJson?.error?.message || "").slice(0, 120);
+        console.warn(`[cognitive:${model.provider}] HTTP ${resp.status} (${safeOpenAiId}): ${errType} ${errMsg}`);
+        return null;
+      }
       const data = (await resp.json()) as any;
       const out = data?.choices?.[0]?.message?.content?.trim() || "";
-      if (!out) return null;
+      if (!out) {
+        const finishReason = String(data?.choices?.[0]?.finish_reason || "unknown").slice(0, 32);
+        console.warn(`[cognitive:${model.provider}] empty output (${safeOpenAiId}): finish_reason=${finishReason}`);
+        return null;
+      }
       return {
         text: out,
         usedModelId: model.model_id,
