@@ -282,18 +282,71 @@ function unescapeJsonStrFragment(s: string): string {
     .trim();
 }
 
+function findBalancedJsonObjectSlice(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  let escapeNext = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escapeNext) {
+        escapeNext = false;
+      } else if (ch === "\\") {
+        escapeNext = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+/**
+ * Ekstrak objek JSON pertama yang seimbang (tahan teks ekor, kurung kurawal tambahan, dan markdown fence).
+ * Fail-closed: mengembalikan null bila tidak ada objek JSON valid utuh.
+ */
+export function parseStrictJsonObject(raw: string): Record<string, unknown> | null {
+  if (!raw) return null;
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidates = fenced ? [fenced[1]!.trim(), raw.trim()] : [raw.trim()];
+  for (const cand of candidates) {
+    if (cand.startsWith("[")) {
+      try {
+        if (Array.isArray(JSON.parse(cand))) return null;
+      } catch {}
+    }
+    const balanced = findBalancedJsonObjectSlice(cand);
+    if (balanced) {
+      try {
+        const parsed = JSON.parse(balanced);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {}
+    }
+  }
+  return null;
+}
+
 export function extractJsonObject(raw: string): Record<string, unknown> | null {
   if (!raw) return null;
+  const strict = parseStrictJsonObject(raw);
+  if (strict) return strict;
+
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1]!.trim() : raw.trim();
   const start = candidate.indexOf("{");
-  const end = candidate.lastIndexOf("}");
-
-  if (start !== -1 && end > start) {
-    try {
-      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
-    } catch {}
-  }
 
   if (start === -1) return null;
   const slice = candidate.slice(start);
