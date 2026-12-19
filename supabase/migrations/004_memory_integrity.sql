@@ -382,12 +382,11 @@ BEGIN
     UPDATE public.user_habits
     SET active = false,
         invalid_at = v_now,
-        superseded_by = v_new_habit_id,
         updated_at = v_now
     WHERE id = v_old_habit.id;
   END IF;
 
-  -- 2) Sisipkan baris baru user_habits
+  -- 2) Sisipkan baris baru user_habits, lalu tautkan superseded_by setelah target FK ada
   INSERT INTO public.user_habits (
     id, domain_scope, rule_statement, confidence, active, updated_at,
     valid_from, invalid_at, superseded_by, topic_key, version,
@@ -397,6 +396,12 @@ BEGIN
     v_now, NULL, NULL, v_topic_key, v_next_version,
     'aktif', v_source_origin, v_final_pin
   );
+
+  IF v_has_old_habit THEN
+    UPDATE public.user_habits
+    SET superseded_by = v_new_habit_id
+    WHERE id = v_old_habit.id;
+  END IF;
 
   -- 3) Bila embedding tersedia, pensiunkan vault_items lama & sisipkan yang baru secara atomik
   IF p_embedding IS NOT NULL THEN
@@ -409,12 +414,7 @@ BEGIN
     IF v_has_old_vault THEN
       UPDATE public.vault_items
       SET is_active = false,
-          invalid_at = v_now,
-          superseded_by = v_new_vault_id,
-          structured_data = COALESCE(structured_data, '{}'::jsonb) || jsonb_build_object(
-            'invalid_at', v_now,
-            'superseded_by', v_new_vault_id
-          )
+          invalid_at = v_now
       WHERE id = v_old_vault.id;
     END IF;
 
@@ -457,6 +457,16 @@ BEGIN
       'bge-m3-v1',
       p_embedding
     );
+
+    IF v_has_old_vault THEN
+      UPDATE public.vault_items
+      SET superseded_by = v_new_vault_id,
+          structured_data = COALESCE(structured_data, '{}'::jsonb) || jsonb_build_object(
+            'invalid_at', v_now,
+            'superseded_by', v_new_vault_id
+          )
+      WHERE id = v_old_vault.id;
+    END IF;
   END IF;
 
   RETURN jsonb_build_object(
