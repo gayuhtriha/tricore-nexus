@@ -404,7 +404,7 @@ export async function runEpistemicMemoryLifecycle150(
         },
       }).catch((err) => {
         logSwallowed("memory-curator:curate_fact", err);
-        return { saved: false, action: "FAILED", reason: "RPC_ERROR" };
+        return { saved: false, action: "FAILED", reason: "RPC_ERROR", version: undefined };
       });
 
       if (!rpcRes?.saved) {
