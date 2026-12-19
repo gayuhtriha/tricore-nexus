@@ -11,8 +11,8 @@ test("F1: wallet-and-router.ts melewati provider saat cooldown_until > Date.now(
   assert.match(src, /Date\.parse\(r\.cooldown_until\)\s*>\s*Date\.now\(\)\)\s*\{\s*continue;/);
 });
 
-test("F1: cognitive.ts melewati provider saat cooldown_until > Date.now()", () => {
-  const src = readSrc("functions/lib/cognitive.ts");
+test("F1: council-router.ts melewati provider saat cooldown_until > Date.now()", () => {
+  const src = readSrc("functions/lib/engine/council-router.ts");
   assert.match(src, /Date\.parse\(vr\.cooldown_until\)\s*>\s*Date\.now\(\)\)\s*\{\s*continue;/);
 });
 
@@ -33,9 +33,9 @@ test("F3: chat-stream-engine.ts mengecualikan claude-sonnet-5-5 dan gpt-6.2-sol 
   assert.match(src, /c\.model_id !== route\.primaryId\)\s*continue;/);
 });
 
-test("F3: cognitive.ts mengecualikan TIER_2 dari leadFallbacks dan criticFallbacks otomatis", () => {
-  const src = readSrc("functions/lib/cognitive.ts");
+test("F3: council-router.ts mengecualikan TIER_2 dari leadFallbacks dan criticFallbacks otomatis", () => {
+  const src = readSrc("functions/lib/engine/council-router.ts");
   assert.match(src, /const isTier2Model = \(id: string\) => id === "claude-sonnet-5-5" \|\| id === "gpt-6\.2-sol";/);
   const matches = src.match(/!isTier2Model\(c\.model_id\)/g) || [];
-  assert.ok(matches.length >= 4, `Expected >=4 !isTier2Model guards in cognitive.ts, found ${matches.length}`);
+  assert.ok(matches.length >= 4, `Expected >=4 !isTier2Model guards in council-router.ts, found ${matches.length}`);
 });

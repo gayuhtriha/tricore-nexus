@@ -3,7 +3,7 @@ import {
   SYSTEM_SELF_MANIFEST_V161,
   formatCurrentWibContext161,
   isSystemArchitectureSelfQuery161,
-} from "../cognitive";
+} from "./council-heuristics";
 import {
   detectAndroidActionIntents180,
   evaluateDeterministicMath180,

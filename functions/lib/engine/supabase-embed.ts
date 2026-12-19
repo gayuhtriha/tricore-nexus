@@ -65,19 +65,31 @@ export async function sbRpc142<T = any>(env: V142Env, fn: string, args: unknown)
   return (t ? JSON.parse(t) : null) as T;
 }
 
-export async function embed1024Str150(env: V142Env, text: string): Promise<string | null> {
+export async function computeEmbedding1024(env: Pick<V142Env, "AI">, text: string): Promise<number[]> {
+  const clean = (text || "nexus").trim().slice(0, 6000);
+  const res = (await env.AI.run("@cf/baai/bge-m3" as any, {
+    text: [clean],
+  })) as { data?: number[][] };
+  const vec = res?.data?.[0];
+  if (!Array.isArray(vec) || vec.length !== 1024) {
+    throw new Error(`Invalid bge-m3 embedding output length: ${vec?.length}`);
+  }
+  return vec;
+}
+
+export function vectorToPgString(vec: number[]): string {
+  return `[${vec.map((v) => Number(v).toFixed(6)).join(",")}]`;
+}
+
+export async function embed1024Str150(env: Pick<V142Env, "AI">, text: string): Promise<string | null> {
   try {
-    const embRes: any = await env.AI.run("@cf/baai/bge-m3", { text: [text.slice(0, 2200)] });
-    const vec = embRes?.data?.[0];
-    if (Array.isArray(vec) && vec.length === 1024) {
-      return `[${vec.map((v: number) => Number(v).toFixed(6)).join(",")}]`;
-    }
+    const vec = await computeEmbedding1024(env, text.slice(0, 2200));
+    return vectorToPgString(vec);
   } catch {}
   return null;
 }
 
-
-export async function embedBatch1024Strings170(env: V142Env, texts: string[]): Promise<Array<string | null>> {
+export async function embedBatch1024Strings170(env: Pick<V142Env, "AI">, texts: string[]): Promise<Array<string | null>> {
   if (!texts.length) return [];
   try {
     const cleaned = texts.map((t) => String(t || "nexus").trim().slice(0, 4500));
@@ -85,10 +97,9 @@ export async function embedBatch1024Strings170(env: V142Env, texts: string[]): P
     const arr = res?.data;
     if (!Array.isArray(arr)) return texts.map(() => null);
     return arr.map((v: any) =>
-      Array.isArray(v) && v.length === 1024 ? `[${v.map((x: number) => Number(x).toFixed(6)).join(",")}]` : null
+      Array.isArray(v) && v.length === 1024 ? vectorToPgString(v) : null
     );
   } catch {
     return texts.map(() => null);
   }
 }
-

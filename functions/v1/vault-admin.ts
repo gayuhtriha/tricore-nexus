@@ -1,4 +1,4 @@
-import { computeSeff } from "../lib/cognitive";
+import { computeSeff } from "../lib/engine/council-router";
 import {
   CLEAN_DNA_142,
   backfillBiolabHistoryFromR2_160,

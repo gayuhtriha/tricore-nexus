@@ -1,4 +1,4 @@
-import { computeEmbedding1024, vectorToPgString } from "../lib/cognitive";
+import { computeEmbedding1024, vectorToPgString } from "../lib/engine/supabase-embed";
 import { sha256Hex, verifyActionToken } from "../lib/crypto";
 import { logSwallowed } from "../lib/engine/log-swallowed";
 import { logAuditLedger, sbInsert, sbRpc, sbSelect, sbUpdate } from "../lib/supabase";
