@@ -1,27 +1,27 @@
 # CHECKPOINT_TB2 — Perbaikan Audit Eksternal Tri-Core Nexus (v2)
 
-- **Cabang Kerja:** `fix/audit-tb2` (berangkat dari tag `pra-perbaikan`)
-- **Gelombang Aktif:** `D` (Mode CONTRACT Auth + Gerbang Privasi Tunggal + Klasifikasi Kesehatan + Push Privacy WO-3.7)
-- **Status Gate:** `WAITING_DEPLOY_D`
-- **Base SHA Handoff (dari Human Gate 1):**
-  - `tricore-nexus`: `a535683`
-  - `nexus-synapse`: `a351de8` (audit `NexusSynapseAppRoot.kt`: BERSIH)
-  - `gayuh_personal_biolab`: `a60811a` (audit `X-Biolab-Token`: bersih; typo `tricore-nexupages.dev` dibekukan)
-  - `biolab-sovereign-android`: `9c811ee` (tidak diubah langsung; patch modular B9/C3 di `patches/biolab-sovereign-android/`)
+- **Cabang Kerja:** `fix/audit-tb2` (berangkat dari tag `pra-perbaikan`; `main` & produksi belum disentuh)
+- **Gelombang Aktif:** `E` (Fase 4 — Integritas Memori Bi-Temporal, `curate_fact`, `retention_sweep`, Probe A–D)
+- **Status Gate:** `WAITING_HUMAN_GATE_2`
+- **Base SHA Handoff (dari Gelombang D.1):**
+  - `tricore-nexus`: `451c731`
+  - `biolab-sovereign-android`: `003e365` (4/4 uji fisik & CI hijau)
+  - `nexus-synapse`: `a351de8`
+  - `gayuh_personal_biolab`: `a60811a`
 
-## Commit Gelombang D (`tricore-nexus`, `a535683..HEAD`)
-- `5cdab21` — **WO-2.6 (B1, B2):** Mode CONTRACT di `functions/v1/_middleware.ts` (hapus HMAC v1, `?token=`, `?ts=&sig=`, fallback raw bearer; batasi `X-Biolab-Token` hanya pada `/v1/biolab-sync` & `/v1/biolab-chat`, lainnya `403`).
-- `f4868db` — **WO-3.1..3.6 (C1, C2, F4):** `functions/lib/privacy-policy.ts`, `functions/lib/provider-gate.ts` (toggle `PRIVACY_GATE_MODE`: `enforce` default / `log-only`), klasifikasi kesehatan server-side tanpa syarat kata "saya", wiring penuh ke `provider-calls.ts`, `chat-run.ts`, `chat-stream-engine.ts`, `cognitive.ts`, `nexus-stream.ts`, serta `safeWorkersAiRun`.
-- `6bff380` — **WO-3.7 (C4):** `functions/lib/push-privacy.ts`, pengerasan `push-notify.ts`, `cron-worker/index.ts`, dan `biolab-sync.ts` (hapus angka biometrik mentah, enkripsi token bot Telegram AES-256-GCM fail-closed, anti-SSRF webhook HTTPS, `GET /v1/push-notify` ter-masking).
-- `27f00ec` — Aktifkan **6/6 Probe E**, **Probe G CONTRACT**, serta suite `tests/gelombang_d_privacy_push.test.mjs` (anti-bypass scan statis, policy/gate, `PRIVACY_GATE_MODE`, WO-3.7).
+## Commit Gelombang E (`tricore-nexus`, `451c731..HEAD`)
+- `7a2c4eb` — **WO-4.1:** `supabase/audits/wo_4_1_memory_audit_readonly.sql` (audit read-only murni `SELECT` agregat, 0 konten pribadi).
+- `8e507d3` — **WO-4.2–4.4:** `supabase/migrations/004_memory_integrity.sql` (idempoten, NOL `DELETE`, kolom bi-temporal, backfill aman, partial unique active index pada `vault_items` & `user_habits`, RPC atomik `curate_fact` dengan `pg_advisory_xact_lock`, RPC `retention_sweep` tanpa `DELETE`, `SECURITY DEFINER` + `SET search_path = ''` + `REVOKE ALL` / `GRANT EXECUTE` hanya `service_role`) + `supabase/migrations/004_rollback_reference.sql`.
+- `f04c3fc` — **WO-4.5–4.8:** Wiring `CURATOR_V2` (`!== "0"` default aktif) + `curate_fact` + propagasi jujur `saved: false` + pemisahan `canonicalizeTopicKey150` Probe D + penghapusan parsing `[PINNED]` mentah & isolasi lampiran Probe C/C2 di `memory-curator.ts` & `core-types-crypto.ts`; konsistensi `invalid_at`/`superseded_by` di `vault-admin-ops.ts`; wiring `runRetentionSweepV2` (`retention_sweep`) di `cron-worker/index.ts`.
+- `fe9d885` — **WO-4.9:** Seluruh 5 `test.todo` (**Probe A, B, C, C2, D**) di `tests/audit_probes_tb2.test.mjs` diaktifkan, suite baru `tests/gelombang_e_memory_integrity.test.mjs`, serta skrip staging WSL2 `scripts/verify-gelombang-e-staging.sh`.
 
 ## Hasil Verifikasi Akhir
-- `tsc --noEmit`: **PASS (0 error)**
-- `npm test`: **47 tes: 42 pass, 0 fail, 5 todo** (tersisa hanya item Fase 4: Probe A, B, C, C2, D)
+- `npm run typecheck` (`tsc --noEmit`): **PASS (0 error)**
+- `npm test`: **57 tes: 57 pass, 0 fail, 0 skipped, 0 todo**
 - `gitleaks protect --staged`: **0 leak**
-- Anti-bypass grep URL AI di `functions/` & `cron-worker/`: **0 di luar `functions/lib/provider-gate.ts`**
+- Call-site runtime aktif: `curate_fact`, `retention_sweep`, `CURATOR_V2` terhubung penuh ke jalur produksi.
 
-## Patch Modular Terpisah (`biolab-sovereign-android`, basis `9c811ee`)
-- `patches/biolab-sovereign-android/0001-b9-hardware-keystore-fail-closed.patch`
-- `patches/biolab-sovereign-android/0002-c3-block-direct-gemini-health-data.patch`
-- `patches/biolab-sovereign-android/README.md`
+## Ditunda ke Fase Lanjutan Pasca-TB2 (Non-Blocker)
+- Audit label UI Sidang di aplikasi mobile vs model aktual `gpt-6-luna` / `claude-haiku-5-5`.
+- `console.warn` kegagalan OpenAI di `functions/lib/cognitive.ts:594-597`.
+- Typo `tricore-nexupages.dev` di `gayuh_personal_biolab/entry.tsx:136`.
