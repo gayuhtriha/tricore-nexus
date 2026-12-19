@@ -268,47 +268,45 @@ export async function resolveCouncilRoster(
     detected_tier: "FREE",
   };
 
+  const isPaidFrontier = (c: ScoredRuntimeModel) =>
+    (c.provider === "claude" || c.provider === "openai") && inferCandidateTier(c) === "PAID";
+  const isTier2Model = (id: string) => id === "claude-sonnet-5-5" || id === "gpt-6.2-sol";
+
   const lead =
     candidates.find((c) => c.model_id === "gpt-6-luna") ??
+    candidates.find((c) => isPaidFrontier(c) && c.provider === "openai") ??
+    candidates.find((c) => isPaidFrontier(c) && c.provider === "claude") ??
     candidates.find((c) => c.provider === "openai") ??
     candidates.find((c) => c.provider === "claude") ??
     candidates[0] ??
     workersFallback;
 
   const crossProviderCritic =
-    candidates.find((c) => c.provider !== lead.provider && c.model_id === "claude-haiku-5-5") ??
-    candidates.find((c) => c.provider !== lead.provider && c.provider === "claude") ??
-    candidates.find((c) => c.provider !== lead.provider && c.provider === "openai") ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.model_id === "claude-haiku-5-5") ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "claude" && !isTier2Model(c.model_id)) ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "claude") ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "openai" && !isTier2Model(c.model_id)) ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "openai") ??
+    candidates.find((c) => c.model_id !== lead.model_id && isPaidFrontier(c) && !isTier2Model(c.model_id)) ??
+    candidates.find((c) => c.model_id !== lead.model_id && isPaidFrontier(c)) ??
+    candidates.find((c) => c.provider !== lead.provider && inferCandidateTier(c) === "PAID") ??
     candidates.find((c) => c.provider !== lead.provider) ??
     workersFallback;
 
-  const isTier2Model = (id: string) => id === "claude-sonnet-5-5" || id === "gpt-6.2-sol";
-  const leadFallbacks = candidates.filter(
-    (c) => c.model_id !== lead.model_id && c.provider !== "gemini" && !isTier2Model(c.model_id)
+  const leadFallbacks = [
+    ...candidates.filter((c) => c.model_id !== lead.model_id && isPaidFrontier(c) && !isTier2Model(c.model_id)),
+    ...candidates.filter((c) => c.model_id !== lead.model_id && isPaidFrontier(c) && isTier2Model(c.model_id)),
+  ];
+
+  const criticPool = candidates.filter(
+    (c) => c.model_id !== crossProviderCritic.model_id && c.model_id !== lead.model_id
   );
   const criticFallbacks = [
-    ...candidates.filter(
-      (c) =>
-        c.model_id !== crossProviderCritic.model_id &&
-        c.model_id !== lead.model_id &&
-        !isTier2Model(c.model_id) &&
-        c.provider !== lead.provider &&
-        (c.provider === "claude" || c.provider === "openai")
-    ),
-    ...candidates.filter(
-      (c) =>
-        c.model_id !== crossProviderCritic.model_id &&
-        c.model_id !== lead.model_id &&
-        !isTier2Model(c.model_id) &&
-        c.provider === lead.provider
-    ),
-    ...candidates.filter(
-      (c) =>
-        c.model_id !== crossProviderCritic.model_id &&
-        c.model_id !== lead.model_id &&
-        !isTier2Model(c.model_id) &&
-        c.provider === "gemini"
-    ),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider !== lead.provider && !isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider !== lead.provider && isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider === lead.provider && !isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider === lead.provider && isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => c.provider === "gemini"),
   ];
 
   const scout =
@@ -481,9 +479,9 @@ async function trySingleFrontierCall161(
           ? [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }]
           : systemPrompt;
 
+      const claudeModelId = sanitizeOutboundModelId170("claude", model.model_id);
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        const claudeModelId = sanitizeOutboundModelId170("claude", model.model_id);
         resp = await callGatedProviderHttp({
           env,
           dataClass,
@@ -496,7 +494,7 @@ async function trySingleFrontierCall161(
           body: {
             model: claudeModelId,
             max_tokens: maxTokens,
-            output_config: { effort: "low" },
+            ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
             system: sysField,
             messages: [{ role: "user", content: userContent }],
           },
@@ -506,7 +504,13 @@ async function trySingleFrontierCall161(
       }
       if (!resp) return null;
       await recordProviderRateState(env, "claude", resp.headers, resp.status);
-      if (!resp.ok) return null;
+      if (!resp.ok) {
+        const errJson = (await resp.json().catch(() => null)) as any;
+        const errType = String(errJson?.error?.type || "http_error").slice(0, 48);
+        const errMsg = String(errJson?.error?.message || "").slice(0, 120);
+        console.warn(`[cognitive:claude] HTTP ${resp.status} (${claudeModelId}): ${errType} ${errMsg}`);
+        return null;
+      }
       const data = (await resp.json()) as any;
       const out =
         (data?.content || [])
@@ -514,7 +518,13 @@ async function trySingleFrontierCall161(
           .map((c: any) => c.text)
           .join("\n")
           .trim() || "";
-      if (!out) return null;
+      if (!out) {
+        const blockTypes = Array.isArray(data?.content)
+          ? data.content.map((c: any) => String(c?.type || "unknown")).join(",")
+          : "none";
+        console.warn(`[cognitive:claude] empty output (${claudeModelId}): stop_reason=${String(data?.stop_reason || "unknown")} blocks=${blockTypes}`);
+        return null;
+      }
       const u = data?.usage || {};
       const cached = u.cache_read_input_tokens || 0;
       const pTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + cached;
@@ -631,8 +641,10 @@ export async function callCognitiveModel(
       ? `${wrapUntrustedDocument161(attachment.r2Key, attachment.extractedText, "Berkas Teks R2")}\n\n${userPrompt}`
       : userPrompt;
 
-  const chain: ScoredRuntimeModel[] = [model, ...(opts?.fallbackModels || [])];
   const dataClass: DataClass = opts?.dataClass ?? (attachment ? "lampiran" : "pribadi");
+  const isCandidateAllowed = (cand: ScoredRuntimeModel) =>
+    dataClass === "umum" || cand.provider === "workers_ai" || inferCandidateTier(cand) === "PAID";
+  const chain: ScoredRuntimeModel[] = [model, ...(opts?.fallbackModels || [])].filter(isCandidateAllowed);
   for (const cand of chain) {
     const out = await trySingleFrontierCall161(
       env,
