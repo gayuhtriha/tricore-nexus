@@ -344,7 +344,7 @@ Tulis tepat 3 poin verifikasi/koreksi/trade-off tajam bernomor (1..3) dalam Baha
             roster.critic,
             criticSystem,
             criticUser,
-            460,
+            1150,
             r2Attachment,
             { jsonMode: false, fallbackModels: roster.criticFallbacks, dataClass: councilDataClass }
           )

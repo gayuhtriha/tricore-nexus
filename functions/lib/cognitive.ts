@@ -493,7 +493,7 @@ async function trySingleFrontierCall161(
           purpose: "cognitive:claude",
           body: {
             model: claudeModelId,
-            max_tokens: maxTokens,
+            max_tokens: Math.max(maxTokens, 1024),
             ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
             system: sysField,
             messages: [{ role: "user", content: userContent }],
