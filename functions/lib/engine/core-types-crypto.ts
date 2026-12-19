@@ -11,6 +11,7 @@ export interface V142Env {
   MASTER_VAULT_KEY: string;
   BIOLAB_SYNC_TOKEN: string;
   PRIVACY_GATE_MODE?: string;
+  CURATOR_V2?: string;
 }
 
 export interface V142ReqData {
@@ -189,7 +190,10 @@ export function canonicalizeTopicKey150(rawKey: string, factText: string): strin
   if (/\b(pacar|pasangan|istri|kekasih|hubungan|malam\s*minggu|kencan)\b/.test(combined)) {
     return "relasi_dan_pasangan";
   }
-  if (/\b(motor|mobil|berkendara|komuter|berangkat\s*kerja|pulang\s*kerja|perjalanan\s*harian|helm|rute)\b/.test(combined)) {
+  // Probe D [A7]: pisahkan konteks servis/proyek teknis kendaraan dari rutinitas komuter harian
+  const isVehicleServiceOrProject = /\b(servis|service|bengkel|perbaikan|modifikasi|proyek|project|motor\s+listrik|baterai\s+motor|sparepart|suku\s+cadang|beli\s+motor|jual\s+motor|cicilan\s+motor)\b/.test(combined);
+  const isCommuterRoutine = /\b(komuter|berangkat\s*(?:kerja|ke\s+kantor)|pulang\s*(?:kerja|dari\s+kantor)|perjalanan\s+harian|naik\s+(?:motor|mobil)\s+(?:ke\s+kantor|kerja)|rutinitas\s+berkendara|rute\s+(?:kantor|kerja))\b/.test(combined);
+  if (isCommuterRoutine && !isVehicleServiceOrProject) {
     return "rutinitas_berkendara_komuter";
   }
   if (/\b(lepas\s*jam|jam\s*tangan|garmin|forerunner|sensor\s*detak|peringatan\s*baterai|off-wrist)\b/.test(combined)) {
@@ -216,13 +220,9 @@ export function stripAttachmentsAndHints150(rawPrompt: string): {
   }
   s = s.replace(/\n*\[Mode:\s*(?:Teks|Suara)[\s\S]*?\]\s*$/i, "").trim();
 
-  if (/^Jelaskan atau analisis teks berikut:/i.test(s) || /<untrusted_data/i.test(s)) {
-    return { cleanQueryForRouting: s, userStatementOnlyForMemory: "", hasExternalAttachment: true };
-  }
-
-  const attMatch = s.match(/^\[Lampiran\s+[^\]]+\]:[\s\S]*?\n\nPertanyaan:\s*([\s\S]+)$/i);
-  if (attMatch && attMatch[1]) {
-    const userQ = attMatch[1].trim();
+  if (/^Jelaskan atau analisis teks berikut:/i.test(s) || /<untrusted_data/i.test(s) || /^\[Lampiran\s+[^\]]+\]/i.test(s)) {
+    const attMatch = s.match(/^\[Lampiran\s+[^\]]+\]:[\s\S]*?\n\nPertanyaan:\s*([\s\S]+)$/i);
+    const userQ = attMatch && attMatch[1] ? attMatch[1].trim() : "";
     return { cleanQueryForRouting: s, userStatementOnlyForMemory: userQ, hasExternalAttachment: true };
   }
 

@@ -6,6 +6,7 @@ import {
   consolidateAndValidateVault150,
   syncSystemEntitiesAndModels161,
   hardPurgeInactiveVault161,
+  runRetentionSweepV2,
   purgeQaProbes160,
   runRetrievalEval161,
 } from "../functions/lib/synapse-v142-engine";
@@ -54,6 +55,7 @@ interface MaintenanceSummary {
     remaining_active_habits: number;
   };
   qa_probes_purged: number;
+  retention_swept_embeddings: number;
   r2_expired_uploads_deleted: number;
   weekly_retrieval_eval: WeeklyRetrievalEvalSummary;
   proactive_briefing: {
@@ -649,7 +651,8 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
     })),
     collectExpiredR2Uploads(env),
   ]);
-  await Promise.allSettled([
+  const [retentionResult] = await Promise.all([
+    runRetentionSweepV2(env as any, 90),
     ((env as any).HARD_PURGE_ENABLED === "1" ? hardPurgeInactiveVault161(env as any) : Promise.resolve({ skipped: true, reason: "HARD_PURGE_DISABLED_BY_DEFAULT" })),
     syncSystemEntitiesAndModels161(env as any),
   ]);
@@ -724,6 +727,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
       history_backfilled_days: historyBackfilledDays,
       compaction,
       qa_purged: qaPurge.total_purged,
+      retention_swept_embeddings: retentionResult.swept_embeddings,
       r2_expired_uploads_deleted: r2Deleted,
       weekly_retrieval_eval: weeklyEval,
       anomalies: briefing.anomalies,
@@ -750,6 +754,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
       remaining_active_habits: compaction.remaining_active_habits,
     },
     qa_probes_purged: qaPurge.total_purged,
+    retention_swept_embeddings: retentionResult.swept_embeddings,
     r2_expired_uploads_deleted: r2Deleted,
     weekly_retrieval_eval: weeklyEval,
     proactive_briefing: {
