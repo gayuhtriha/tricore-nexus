@@ -12,6 +12,7 @@ import { PHONE_TOKEN_SCRUB_RE, getActiveCandidates142, hasKuPossessive } from ".
 import { parseHabitMeta150 } from "./biolab-distiller";
 import { callOneModel142 } from "./provider-calls";
 import { encodeToonTable190 } from "./toon-and-compactor";
+import { parseStrictJsonObject } from "./council-heuristics";
 import { logSwallowed } from "./log-swallowed";
 
 const HYPOTHETICAL_GATE_RE =
@@ -214,12 +215,11 @@ export async function runEpistemicMemoryLifecycle150(
       rawTxt = rawRes?.text || "";
     }
     if (rawTxt) {
-      const m = rawTxt.match(/\{[\s\S]*\}/);
-      if (m) {
-        try {
-          const parsed = JSON.parse(m[0]);
-          if (Array.isArray(parsed?.operations)) ops = parsed.operations;
-        } catch (err) { logSwallowed("memory-curator:L209", err); }
+      const parsed = parseStrictJsonObject(rawTxt);
+      if (parsed && Array.isArray(parsed.operations)) {
+        ops = parsed.operations;
+      } else {
+        logSwallowed("memory-curator:L209", new SyntaxError("NO_VALID_JSON_OBJECT_IN_CURATOR_RESPONSE"));
       }
     }
   }
