@@ -54,7 +54,7 @@ test("Probe B [A2]: failed insert/RPC must NOT deactivate old habit or return sa
   const mig = readSrc("supabase/migrations/004_memory_integrity.sql");
   const curator = readSrc("functions/lib/engine/memory-curator.ts");
   // Dalam migrasi 004, deactivate + insert berjalan dalam satu transaksi plpgsql
-  assert.match(mig, /UPDATE public\.user_habits[\s\S]{0,260}superseded_by\s*=\s*v_new_habit_id[\s\S]{0,180}INSERT INTO public\.user_habits/i);
+  assert.match(mig, /UPDATE public\.user_habits[\s\S]{0,350}INSERT INTO public\.user_habits[\s\S]{0,650}UPDATE public\.user_habits[\s\S]{0,80}superseded_by\s*=\s*v_new_habit_id/i);
   // Di runtime CURATOR_V2, jika RPC mengembalikan saved:false atau error, curator tidak boleh menandai saved:true
   assert.match(curator, /if \(!rpcRes\?\.saved\)/);
   assert.match(curator, /return \{ saved: false, action: "FAILED", reason: "RPC_ERROR"/);
