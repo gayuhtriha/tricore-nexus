@@ -67,7 +67,13 @@ export function formatCurrentWibContext161(nowMs = Date.now()): string {
   const tomMonth = MONTHS_ID[wibTomorrow.getUTCMonth()]!;
   const tomYear = wibTomorrow.getUTCFullYear();
 
-  return `${dayName}, ${dateNum} ${monthName} ${yearNum} pukul ${hh}:${mm} WIB (Besok: ${tomDay}, ${tomDate} ${tomMonth} ${tomYear})`;
+  const horizon: string[] = [];
+  for (let offset = 2; offset <= 6; offset++) {
+    const d = new Date(nowMs + (7 + offset * 24) * 3600_000);
+    horizon.push(`H+${offset}: ${DAYS_ID[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS_ID[d.getUTCMonth()]!.slice(0, 3)}`);
+  }
+
+  return `${dayName}, ${dateNum} ${monthName} ${yearNum} pukul ${hh}:${mm} WIB (Besok/H+1: ${tomDay}, ${tomDate} ${tomMonth} ${tomYear}; ${horizon.join(", ")})`;
 }
 
 export function wrapUntrustedInput(source: string, rawText: string): string {

@@ -35,6 +35,15 @@ export function buildCouncilContextAndLeadPrompts(params: {
     contextBlocks.push(SYSTEM_SELF_MANIFEST_V161);
   }
   if (!params.isIncognito) {
+    if (params.bioText) {
+      contextBlocks.push(
+        `[DATA KORELASI HOLISTIK & FISIOLOGI GARMIN]:\n` +
+          `(Catatan skema: "Target Tidur" = rekomendasi jadwal tidur malam ini; "Median Mulai Tidur" = rata-rata/median historis kebiasaan tidur — keduanya berbeda metrik, bukan kontradiksi.)\n` +
+          `${params.bioText}`
+      );
+    } else {
+      contextBlocks.push(`[INDIKATOR KESIAPAN SINGKAT]: BioLab Readiness ${params.readinessIndex}/100`);
+    }
     if (params.memoryText) {
       contextBlocks.push(`[MEMORI VEKTOR GLOBAL & ATURAN AKTIF GAYUH]:\n${params.memoryText}`);
     }
@@ -45,11 +54,6 @@ export function buildCouncilContextAndLeadPrompts(params: {
             .map((e) => `- ${e.entity_slug} (${e.entity_type}): ${String(e.architecture_map || "").slice(0, 320)}`)
             .join("\n")
       );
-    }
-    if (params.bioText) {
-      contextBlocks.push(`[DATA KORELASI HOLISTIK & FISIOLOGI GARMIN]:\n${params.bioText}`);
-    } else {
-      contextBlocks.push(`[INDIKATOR KESIAPAN SINGKAT]: BioLab Readiness ${params.readinessIndex}/100`);
     }
   } else {
     contextBlocks.push("[MODE PRIVASI]: incognito_zero_pii (tanpa pembacaan/penyimpanan memori pribadi)");
@@ -102,7 +106,10 @@ Tulis tepat 3 poin verifikasi/koreksi/trade-off tajam bernomor (1..3) dalam Baha
 3) Ambang batas keputusan konkret (decision threshold) kapan rekomendasi Ketua wajib dibatalkan atau diubah.`;
 
   const leadDraftSummaryForCritic = `HEADLINE KETUA (${params.leadUsedModelId}): ${params.rawHeadline}\nPOIN UTAMA: ${params.rawBullets.join(" | ")}\nANALISIS KETUA:\n${params.baseDeepMd.slice(0, 1800)}`;
-  const criticUser = `KONTEKS TERPADU:\n${params.contextDigest.slice(0, 6200)}\n\nINPUT PENGGUNA:\n${params.shieldedInput}\n\nDRAF KEPUTUSAN SANG KETUA UNTUK DIAUDIT:\n${leadDraftSummaryForCritic}`;
+  const symmetricContext = params.contextDigest.length > 16000
+    ? `${params.contextDigest.slice(0, 16000)}\n[...dipotong di 16.000 karakter]`
+    : params.contextDigest;
+  const criticUser = `KONTEKS TERPADU:\n${symmetricContext}\n\nINPUT PENGGUNA:\n${params.shieldedInput}\n\nDRAF KEPUTUSAN SANG KETUA UNTUK DIAUDIT:\n${leadDraftSummaryForCritic}`;
 
   return { criticSystem, criticUser };
 }
