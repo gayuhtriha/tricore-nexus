@@ -205,13 +205,14 @@ export async function runEpistemicMemoryLifecycle150(
           { role: "system", content: sys },
           { role: "user", content: usr },
         ],
-        max_tokens: 380,
+        max_tokens: 640,
         temperature: 0.15,
+        response_format: { type: "json_object" },
       }).catch(() => null);
       rawTxt = String(aiOut?.response ?? aiOut?.choices?.[0]?.message?.content ?? "").trim();
     }
     if (!rawTxt && fallbackPaidCand) {
-      const rawRes = await callOneModel142(fallbackPaidCand, sys, "", usr, 380, "nexus-memory-curator-v190", null, env);
+      const rawRes = await callOneModel142(fallbackPaidCand, sys, "", usr, 640, "nexus-memory-curator-v190", null, env);
       rawTxt = rawRes?.text || "";
     }
     if (rawTxt) {
