@@ -72,7 +72,25 @@ test("Fase 6: council-calls.ts mempertahankan console.warn aman untuk Claude & O
   assert.match(src, /function logHttpErrorSafely\(/, "Harus memakai helper logHttpErrorSafely bersama");
   assert.match(src, /logHttpErrorSafely\("claude"/, "Claude wajib memakai safe console.warn");
   assert.match(src, /logHttpErrorSafely\(model\.provider/, "OpenAI/provider lain wajib memakai safe console.warn");
-  assert.match(src, /output_config:\s*\{\s*effort:\s*"low"\s*\}/, "Claude thinking effort low harus dipertahankan");
+  assert.match(src, /output_config:\s*\{\s*effort:\s*(?:"low"|effectiveEffort)\s*\}/, "Claude thinking effort low harus dipertahankan");
   assert.match(src, /Math\.max\(maxTokens,\s*1024\)/, "Claude floor 1024 token harus dipertahankan");
   assert.doesNotMatch(src, /api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com/);
+});
+
+test("Fase 6: criticOut memiliki plafon >= 2048 dengan claudeEffort low & log truncasi", () => {
+  const nsSrc = fs.readFileSync(path.join(ROOT, "functions/v1/nexus-stream.ts"), "utf8");
+  const callsSrc = fs.readFileSync(path.join(ROOT, "functions/lib/engine/council-calls.ts"), "utf8");
+  const nsNorm = nsSrc.replace(/\s+/g, " ");
+  assert.ok(
+    nsNorm.includes('2048, r2Attachment, { jsonMode: false, fallbackModels: roster.criticFallbacks, dataClass: councilDataClass, claudeEffort: "low" }'),
+    "criticOut harus memakai maxTokens 2048 dan claudeEffort: low"
+  );
+  assert.ok(
+    callsSrc.includes('stop_reason === "max_tokens"'),
+    "council-calls.ts harus mencatat warning saat Claude stop_reason === max_tokens"
+  );
+  assert.ok(
+    callsSrc.includes('finish_reason || "") === "length"'),
+    "council-calls.ts harus mencatat warning saat OpenAI finish_reason === length"
+  );
 });

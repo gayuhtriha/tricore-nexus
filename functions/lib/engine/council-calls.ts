@@ -65,7 +65,8 @@ async function trySingleFrontierCall161(
   maxTokens: number,
   attachment?: R2Attachment160 | null,
   jsonMode = false,
-  dataClass: DataClass = "pribadi"
+  dataClass: DataClass = "pribadi",
+  claudeEffort?: "low" | "medium" | "high"
 ): Promise<{
   text: string;
   usedModelId: string;
@@ -166,6 +167,7 @@ async function trySingleFrontierCall161(
           : systemPrompt;
 
       const claudeModelId = sanitizeOutboundModelId170("claude", model.model_id);
+      const effectiveEffort = claudeEffort ?? (maxTokens <= 1160 ? "low" : undefined);
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         resp = await callGatedProviderHttp({
@@ -180,7 +182,7 @@ async function trySingleFrontierCall161(
           body: {
             model: claudeModelId,
             max_tokens: Math.max(maxTokens, 1024),
-            ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
+            ...(effectiveEffort ? { output_config: { effort: effectiveEffort } } : {}),
             system: sysField,
             messages: [{ role: "user", content: userContent }],
           },
@@ -209,6 +211,9 @@ async function trySingleFrontierCall161(
         return null;
       }
       const u = data?.usage || {};
+      if (data?.stop_reason === "max_tokens") {
+        console.warn(`[cognitive:claude] truncated output (${claudeModelId}): stop_reason=max_tokens out_tokens=${u.output_tokens || 0} max=${Math.max(maxTokens, 1024)}`);
+      }
       const cached = u.cache_read_input_tokens || 0;
       const pTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + cached;
       return {
@@ -285,6 +290,9 @@ async function trySingleFrontierCall161(
         console.warn(`[cognitive:${model.provider}] empty output (${safeOpenAiId}): finish_reason=${finishReason}`);
         return null;
       }
+      if (String(data?.choices?.[0]?.finish_reason || "") === "length") {
+        console.warn(`[cognitive:${model.provider}] truncated output (${safeOpenAiId}): finish_reason=length max=${maxTokens}`);
+      }
       return {
         text: out,
         usedModelId: model.model_id,
@@ -311,6 +319,7 @@ export async function callCognitiveModel(
     jsonMode?: boolean;
     fallbackModels?: ScoredRuntimeModel[];
     dataClass?: DataClass;
+    claudeEffort?: "low" | "medium" | "high";
   }
 ): Promise<{
   text: string;
@@ -344,7 +353,8 @@ export async function callCognitiveModel(
       maxTokens,
       attachment,
       Boolean(opts?.jsonMode),
-      dataClass
+      dataClass,
+      opts?.claudeEffort
     );
     if (out) {
       return {
