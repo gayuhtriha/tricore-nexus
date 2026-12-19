@@ -63,7 +63,7 @@ export const onRequestPost: PagesFunction<V142Env, any, V142ReqData> = async (co
 
   const postRaced = await Promise.race([
     Promise.all([
-      !out.zero_pii_firewall && !isDelOp ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve(),
+      surf !== "incognito_zero_pii" && !out.zero_pii_firewall && !isDelOp ? recordWorkingTurnKv150(env, prompt, out.answer, out.lead_model) : Promise.resolve(),
       surf !== "incognito_zero_pii" && !memDone.saved && !isDelOp
         ? captureEpisodicConversation170(env, prompt, out.answer, out.lead_model, surf)
         : Promise.resolve({ captured: false }),

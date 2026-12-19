@@ -18,12 +18,16 @@ export interface Env {
   PROJECT_SLUG?: string;
   GITHUB_DISPATCH_TOKEN?: string;
   GITHUB_BIOLAB_REPO?: string;
+  PRIVACY_GATE_MODE?: string;
 }
 
 export interface NexusRequestData {
   [key: string]: unknown;
   rawBody: string;
   authMode: "HMAC" | "BIOLAB_TOKEN" | "SIGNED_URL" | "OPTIONS";
+  authVersion?: string;
+  authSubject?: string;
+  tokenScopes?: string[];
   verifiedTimestamp?: number;
 }
 

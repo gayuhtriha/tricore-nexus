@@ -7,6 +7,9 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
@@ -21,10 +24,12 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Run Core Automated Unit Tests & <600-Line Modular Gate
+      - name: Run Core Automated Unit Tests, Full Typecheck & <600-Line Warning Gate
         run: |
-          node --test tests/foundation_wallet_v190.test.mjs
-          npx tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022 --types @cloudflare/workers-types --strict --skipLibCheck functions/v1/*.ts
+          npm test
+          npx tsc --noEmit
+          echo "=== <600-line modular gate (warning) ==="
+          find functions cron-worker -name '*.ts' -print0 | xargs -0 wc -l | awk '$1 > 600 && $2 != "total" { print "::warning file=" $2 "::File has " $1 " lines (>600)" }'
 
       - name: Resolve Account ID and Deploy All 3 Cloudflare Edge Services (v2.0.0)
         env:

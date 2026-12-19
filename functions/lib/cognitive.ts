@@ -1,4 +1,6 @@
 import { decryptVaultSecret } from "./crypto";
+import { inferCandidateTier, type DataClass } from "./privacy-policy";
+import { callGatedProviderHttp, PrivacyGateError, safeWorkersAiRun } from "./provider-gate";
 import type { R2Attachment160 } from "./r2-vision-pdf-v160";
 import { sbSelect, sbUpdate } from "./supabase";
 import type {
@@ -209,7 +211,10 @@ export async function resolveCouncilRoster(
     const byProv = new Map<string, { plain: string; tier: string; ratio: number }>();
     for (const vr of vaultRows) {
       if (!vr.encrypted_key || vr.detected_tier === "EXHAUSTED") continue;
-      if (vr.cooldown_until && Date.parse(vr.cooldown_until) < Date.now()) {
+      if (vr.cooldown_until && Date.parse(vr.cooldown_until) > Date.now()) {
+        continue;
+      }
+      if (vr.cooldown_until && Date.parse(vr.cooldown_until) <= Date.now()) {
         sbUpdate(env, "provider_vault", `provider=eq.${encodeURIComponent(vr.provider)}`, {
           cooldown_until: null,
           updated_at: new Date().toISOString(),
@@ -263,38 +268,45 @@ export async function resolveCouncilRoster(
     detected_tier: "FREE",
   };
 
+  const isPaidFrontier = (c: ScoredRuntimeModel) =>
+    (c.provider === "claude" || c.provider === "openai") && inferCandidateTier(c) === "PAID";
+  const isTier2Model = (id: string) => id === "claude-sonnet-5-5" || id === "gpt-6.2-sol";
+
   const lead =
     candidates.find((c) => c.model_id === "gpt-6-luna") ??
+    candidates.find((c) => isPaidFrontier(c) && c.provider === "openai") ??
+    candidates.find((c) => isPaidFrontier(c) && c.provider === "claude") ??
     candidates.find((c) => c.provider === "openai") ??
     candidates.find((c) => c.provider === "claude") ??
     candidates[0] ??
     workersFallback;
 
   const crossProviderCritic =
-    candidates.find((c) => c.provider !== lead.provider && c.model_id === "claude-haiku-5-5") ??
-    candidates.find((c) => c.provider !== lead.provider && c.provider === "claude") ??
-    candidates.find((c) => c.provider !== lead.provider && c.provider === "openai") ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.model_id === "claude-haiku-5-5") ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "claude" && !isTier2Model(c.model_id)) ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "claude") ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "openai" && !isTier2Model(c.model_id)) ??
+    candidates.find((c) => c.provider !== lead.provider && isPaidFrontier(c) && c.provider === "openai") ??
+    candidates.find((c) => c.model_id !== lead.model_id && isPaidFrontier(c) && !isTier2Model(c.model_id)) ??
+    candidates.find((c) => c.model_id !== lead.model_id && isPaidFrontier(c)) ??
+    candidates.find((c) => c.provider !== lead.provider && inferCandidateTier(c) === "PAID") ??
     candidates.find((c) => c.provider !== lead.provider) ??
     workersFallback;
 
-  const leadFallbacks = candidates.filter((c) => c.model_id !== lead.model_id && c.provider !== "gemini");
+  const leadFallbacks = [
+    ...candidates.filter((c) => c.model_id !== lead.model_id && isPaidFrontier(c) && !isTier2Model(c.model_id)),
+    ...candidates.filter((c) => c.model_id !== lead.model_id && isPaidFrontier(c) && isTier2Model(c.model_id)),
+  ];
+
+  const criticPool = candidates.filter(
+    (c) => c.model_id !== crossProviderCritic.model_id && c.model_id !== lead.model_id
+  );
   const criticFallbacks = [
-    ...candidates.filter(
-      (c) =>
-        c.model_id !== crossProviderCritic.model_id &&
-        c.model_id !== lead.model_id &&
-        c.provider !== lead.provider &&
-        (c.provider === "claude" || c.provider === "openai")
-    ),
-    ...candidates.filter(
-      (c) =>
-        c.model_id !== crossProviderCritic.model_id &&
-        c.model_id !== lead.model_id &&
-        c.provider === lead.provider
-    ),
-    ...candidates.filter(
-      (c) => c.model_id !== crossProviderCritic.model_id && c.model_id !== lead.model_id && c.provider === "gemini"
-    ),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider !== lead.provider && !isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider !== lead.provider && isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider === lead.provider && !isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => isPaidFrontier(c) && c.provider === lead.provider && isTier2Model(c.model_id)),
+    ...criticPool.filter((c) => c.provider === "gemini"),
   ];
 
   const scout =
@@ -364,7 +376,8 @@ async function trySingleFrontierCall161(
   augmentedUserPrompt: string,
   maxTokens: number,
   attachment?: R2Attachment160 | null,
-  jsonMode = false
+  jsonMode = false,
+  dataClass: DataClass = "pribadi"
 ): Promise<{
   text: string;
   usedModelId: string;
@@ -373,6 +386,9 @@ async function trySingleFrontierCall161(
   completionTokens: number;
 } | null> {
   if (!model.api_key || model.provider === "workers_ai") return null;
+
+  const explicitTier = inferCandidateTier(model);
+  const hasInlineImage = Boolean(attachment?.kind === "image" && attachment.base64);
 
   try {
     if (model.provider === "gemini") {
@@ -392,19 +408,22 @@ async function trySingleFrontierCall161(
           };
           if (jsonMode) genCfg.responseMimeType = "application/json";
 
-          return await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mId)}:generateContent`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "x-goog-api-key": model.api_key! },
-              body: JSON.stringify({
-                systemInstruction: { parts: [{ text: systemPrompt }] },
-                contents: [{ role: "user", parts }],
-                generationConfig: genCfg,
-              }),
-              signal: ctrl.signal,
-            }
-          );
+          return await callGatedProviderHttp({
+            env,
+            dataClass,
+            provider: "gemini",
+            explicitTier,
+            apiKey: model.api_key!,
+            modelId: mId,
+            hasInlineImage,
+            signal: ctrl.signal,
+            purpose: "cognitive:gemini",
+            body: {
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: "user", parts }],
+              generationConfig: genCfg,
+            },
+          });
         } finally {
           clearTimeout(timer);
         }
@@ -460,29 +479,38 @@ async function trySingleFrontierCall161(
           ? [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }]
           : systemPrompt;
 
+      const claudeModelId = sanitizeOutboundModelId170("claude", model.model_id);
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        resp = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": model.api_key,
-            "anthropic-version": "2023-06-01",
-          },
-          body: JSON.stringify({
-            model: sanitizeOutboundModelId170("claude", model.model_id),
-            max_tokens: maxTokens,
-            output_config: { effort: "low" },
+        resp = await callGatedProviderHttp({
+          env,
+          dataClass,
+          provider: "claude",
+          explicitTier,
+          apiKey: model.api_key,
+          modelId: claudeModelId,
+          hasInlineImage,
+          purpose: "cognitive:claude",
+          body: {
+            model: claudeModelId,
+            max_tokens: Math.max(maxTokens, 1024),
+            ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
             system: sysField,
             messages: [{ role: "user", content: userContent }],
-          }),
+          },
         });
         if (resp.ok || (resp.status !== 429 && resp.status !== 500 && resp.status !== 529)) break;
         await new Promise((r) => setTimeout(r, 1100));
       }
       if (!resp) return null;
       await recordProviderRateState(env, "claude", resp.headers, resp.status);
-      if (!resp.ok) return null;
+      if (!resp.ok) {
+        const errJson = (await resp.json().catch(() => null)) as any;
+        const errType = String(errJson?.error?.type || "http_error").slice(0, 48);
+        const errMsg = String(errJson?.error?.message || "").slice(0, 120);
+        console.warn(`[cognitive:claude] HTTP ${resp.status} (${claudeModelId}): ${errType} ${errMsg}`);
+        return null;
+      }
       const data = (await resp.json()) as any;
       const out =
         (data?.content || [])
@@ -490,7 +518,13 @@ async function trySingleFrontierCall161(
           .map((c: any) => c.text)
           .join("\n")
           .trim() || "";
-      if (!out) return null;
+      if (!out) {
+        const blockTypes = Array.isArray(data?.content)
+          ? data.content.map((c: any) => String(c?.type || "unknown")).join(",")
+          : "none";
+        console.warn(`[cognitive:claude] empty output (${claudeModelId}): stop_reason=${String(data?.stop_reason || "unknown")} blocks=${blockTypes}`);
+        return null;
+      }
       const u = data?.usage || {};
       const cached = u.cache_read_input_tokens || 0;
       const pTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + cached;
@@ -504,10 +538,6 @@ async function trySingleFrontierCall161(
     }
 
     if (model.provider === "openai" || model.provider === "openrouter_fallback") {
-      const endpoint =
-        model.provider === "openai"
-          ? "https://api.openai.com/v1/chat/completions"
-          : "https://openrouter.ai/api/v1/chat/completions";
       const isSol = model.model_id.includes("6.2");
       const userContent: any =
         attachment?.kind === "image" && attachment.base64
@@ -545,13 +575,16 @@ async function trySingleFrontierCall161(
 
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        resp = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${model.api_key}`,
-          },
-          body: JSON.stringify(payload),
+        resp = await callGatedProviderHttp({
+          env,
+          dataClass,
+          provider: model.provider,
+          explicitTier,
+          apiKey: model.api_key,
+          modelId: safeOpenAiId,
+          hasInlineImage,
+          purpose: `cognitive:${model.provider}`,
+          body: payload,
         });
         if (resp.ok || (resp.status !== 429 && resp.status !== 500 && resp.status !== 503)) break;
         await new Promise((r) => setTimeout(r, 320));
@@ -570,7 +603,8 @@ async function trySingleFrontierCall161(
         completionTokens: data?.usage?.completion_tokens || 140,
       };
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof PrivacyGateError) return null;
     return null;
   }
   return null;
@@ -586,6 +620,7 @@ export async function callCognitiveModel(
   opts?: {
     jsonMode?: boolean;
     fallbackModels?: ScoredRuntimeModel[];
+    dataClass?: DataClass;
   }
 ): Promise<{
   text: string;
@@ -606,7 +641,10 @@ export async function callCognitiveModel(
       ? `${wrapUntrustedDocument161(attachment.r2Key, attachment.extractedText, "Berkas Teks R2")}\n\n${userPrompt}`
       : userPrompt;
 
-  const chain: ScoredRuntimeModel[] = [model, ...(opts?.fallbackModels || [])];
+  const dataClass: DataClass = opts?.dataClass ?? (attachment ? "lampiran" : "pribadi");
+  const isCandidateAllowed = (cand: ScoredRuntimeModel) =>
+    dataClass === "umum" || cand.provider === "workers_ai" || inferCandidateTier(cand) === "PAID";
+  const chain: ScoredRuntimeModel[] = [model, ...(opts?.fallbackModels || [])].filter(isCandidateAllowed);
   for (const cand of chain) {
     const out = await trySingleFrontierCall161(
       env,
@@ -615,7 +653,8 @@ export async function callCognitiveModel(
       augmentedUserPrompt,
       maxTokens,
       attachment,
-      Boolean(opts?.jsonMode)
+      Boolean(opts?.jsonMode),
+      dataClass
     );
     if (out) {
       return {
@@ -625,17 +664,20 @@ export async function callCognitiveModel(
     }
   }
 
-  const res = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast" as any, {
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: augmentedUserPrompt },
-    ],
-    max_tokens: maxTokens,
-    temperature: 0.25,
-  })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-  const txt = res?.response || res?.choices?.[0]?.message?.content || "";
+  const w = await safeWorkersAiRun(
+    env,
+    {
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: augmentedUserPrompt },
+      ],
+      max_tokens: maxTokens,
+      temperature: 0.25,
+    },
+    "cognitive:callCognitiveModel"
+  );
   return {
-    text: String(txt).trim(),
+    text: w.ok ? w.text : "Layanan AI sementara sedang padat. Coba ulangi beberapa saat lagi.",
     usedModelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     degradedFallback: model.provider !== "workers_ai",
     promptTokens: 320,

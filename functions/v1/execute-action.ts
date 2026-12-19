@@ -1,5 +1,6 @@
 import { computeEmbedding1024, vectorToPgString } from "../lib/cognitive";
-import { verifyActionToken } from "../lib/crypto";
+import { sha256Hex, verifyActionToken } from "../lib/crypto";
+import { logSwallowed } from "../lib/engine/log-swallowed";
 import { logAuditLedger, sbInsert, sbRpc, sbSelect, sbUpdate } from "../lib/supabase";
 import type { Env, NexusRequestData } from "../lib/types";
 
@@ -7,6 +8,30 @@ interface ExecuteActionBody {
   action_token?: string;
   model_id?: string;
   feedback_outcome?: number; // 1.0 (approved/copied/downloaded) or 0.0 (corrected/rejected)
+}
+
+// Strict outbound HTTPS webhook host allowlist (WO-2.8 | B5 anti-SSRF)
+const ALLOWED_WEBHOOK_HOSTS = new Set([
+  "api.github.com",
+  "api.telegram.org",
+  "ntfy.sh",
+  "hooks.slack.com",
+  "discord.com",
+]);
+
+export function isAllowedWebhookUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    // Explicitly block localhost, loopback, and raw IP literals
+    if (host === "localhost" || host.endsWith(".local") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) {
+      return false;
+    }
+    return ALLOWED_WEBHOOK_HOSTS.has(host);
+  } catch {
+    return false;
+  }
 }
 
 export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (context) => {
@@ -41,11 +66,33 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
       );
     }
 
+    // WO-2.8: Enforce single-use action_token via atomic claim_nonce RPC
+    const tokenHash = await sha256Hex(body.action_token);
+    try {
+      const claimed = await sbRpc<boolean>(env, "claim_nonce", {
+        p_nonce: `act:${tokenHash.slice(0, 64)}`,
+        p_ttl_seconds: 86_400,
+      });
+      if (!claimed) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "ACTION_TOKEN_ALREADY_CONSUMED" }),
+          { status: 409, headers: { "Content-Type": "application/json; charset=utf-8" } }
+        );
+      }
+    } catch (err) {
+      logSwallowed("execute-action:claim_nonce", err);
+      return new Response(
+        JSON.stringify({ ok: false, error: "ACTION_TOKEN_REPLAY_CHECK_FAILED" }),
+        { status: 503, headers: { "Content-Type": "application/json; charset=utf-8" } }
+      );
+    }
+
     targetModelForElo = targetModelForElo || verified.lead_model;
     if (outcomeVal === null) outcomeVal = 1.0;
 
     if (verified.action_type === "SAVE_HABIT") {
       const domainScope = String(verified.data.domain_scope || "GLOBAL");
+      // Preserve full SAVE_HABIT statement without silent truncation
       const ruleStatement = String(verified.data.rule_statement || "").trim();
       if (ruleStatement) {
         const rows = await sbInsert(env, "user_habits", {
@@ -114,15 +161,19 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
       );
       executedResult = { action: "UPDATE_ENTITY", entity: upserted[0] ?? null };
     } else if (verified.action_type === "WEBHOOK_DISPATCH") {
-      const webhookUrl = String(verified.data.webhook_url || "");
-      if (webhookUrl.startsWith("https://")) {
-        const wr = await fetch(webhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(verified.data.payload ?? {}),
-        });
-        executedResult = { action: "WEBHOOK_DISPATCH", status: wr.status };
+      const webhookUrl = String(verified.data.webhook_url || "").trim();
+      if (!isAllowedWebhookUrl(webhookUrl)) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "DISALLOWED_WEBHOOK_URL" }),
+          { status: 403, headers: { "Content-Type": "application/json; charset=utf-8" } }
+        );
       }
+      const wr = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(verified.data.payload ?? {}),
+      });
+      executedResult = { action: "WEBHOOK_DISPATCH", status: wr.status };
     }
 
     await sbUpdate(
@@ -154,7 +205,8 @@ export const onRequestPost: PagesFunction<Env, any, NexusRequestData> = async (c
         explicit_outcome: outcomeVal,
       });
       eloUpdated = true;
-    } catch {
+    } catch (err) {
+      logSwallowed("execute-action:record_explicit_feedback", err);
       eloUpdated = false;
     }
   }

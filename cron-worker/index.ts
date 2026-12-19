@@ -6,11 +6,14 @@ import {
   consolidateAndValidateVault150,
   syncSystemEntitiesAndModels161,
   hardPurgeInactiveVault161,
+  runRetentionSweepV2,
   purgeQaProbes160,
   runRetrievalEval161,
 } from "../functions/lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert, sbSelect, sbUpdate } from "../functions/lib/supabase";
 import type { Env } from "../functions/lib/types";
+import { logSwallowed } from "../functions/lib/engine/log-swallowed";
+import { decryptTelegramTokenFailClosed, sanitizePushPayloadText, validateSafeWebhookUrl } from "../functions/lib/push-privacy";
 
 const BIOLAB_CRONS = new Set(["45 0 * * *", "30 5 * * *", "0 11 * * *", "30 16 * * *"]);
 const R2_UPLOADS_TTL_MS = 30 * 86_400_000; // 30-day TTL strictly for temporary uploads/*
@@ -52,6 +55,7 @@ interface MaintenanceSummary {
     remaining_active_habits: number;
   };
   qa_probes_purged: number;
+  retention_swept_embeddings: number;
   r2_expired_uploads_deleted: number;
   weekly_retrieval_eval: WeeklyRetrievalEvalSummary;
   proactive_briefing: {
@@ -86,42 +90,52 @@ async function sendConfiguredPush(
     if (!rawCfg) return 0;
     const cfg = JSON.parse(rawCfg) as {
       ntfy_topic?: string;
-      telegram_bot_token?: string;
+      telegram_bot_token_enc?: string;
       telegram_chat_id?: string;
       webhook_url?: string;
     };
+    const safeBody = sanitizePushPayloadText(bodyText);
     if (cfg.ntfy_topic) {
       const topicClean = cfg.ntfy_topic.replace(/[^a-zA-Z0-9_-]/g, "");
       if (topicClean) {
         const r = await fetch(`https://ntfy.sh/${topicClean}`, {
           method: "POST",
           headers: { Title: title, Click: urlTarget, Tags: "heart_pulse,bell" },
-          body: bodyText,
+          body: safeBody,
         });
         if (r.ok) sent++;
       }
     }
-    if (cfg.telegram_bot_token && cfg.telegram_chat_id) {
-      const r = await fetch(`https://api.telegram.org/bot${cfg.telegram_bot_token}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: cfg.telegram_chat_id,
-          text: `*${title}*\n${bodyText}\n${urlTarget}`,
-          parse_mode: "Markdown",
-        }),
-      });
-      if (r.ok) sent++;
+    if (cfg.telegram_bot_token_enc && cfg.telegram_chat_id) {
+      try {
+        const botToken = await decryptTelegramTokenFailClosed(
+          env.MASTER_VAULT_KEY,
+          cfg.telegram_bot_token_enc
+        );
+        const r = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: cfg.telegram_chat_id,
+            text: `*${title}*\n${safeBody}\n${urlTarget}`,
+            parse_mode: "Markdown",
+          }),
+        });
+        if (r.ok) sent++;
+      } catch (err) { logSwallowed("cron:telegram_decrypt_or_send", err); }
     }
-    if (cfg.webhook_url && cfg.webhook_url.startsWith("https://")) {
-      const r = await fetch(cfg.webhook_url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, body: bodyText, url: urlTarget, ts: Date.now() }),
-      });
-      if (r.ok) sent++;
+    if (cfg.webhook_url) {
+      const check = validateSafeWebhookUrl(cfg.webhook_url);
+      if (check.ok && check.normalized) {
+        const r = await fetch(check.normalized, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, body: safeBody, url: urlTarget, ts: Date.now() }),
+        });
+        if (r.ok) sent++;
+      }
     }
-  } catch {}
+  } catch (err) { logSwallowed("index:L125", err); }
   return sent;
 }
 
@@ -140,7 +154,7 @@ async function maybeRunWeeklyRetrievalEval(
   try {
     const rawPrev = await env.NEXUS_KV.get(WEEKLY_EVAL_KV_KEY);
     if (rawPrev) prevState = JSON.parse(rawPrev);
-  } catch {}
+  } catch (err) { logSwallowed("index:L144", err); }
 
   const lastRanMs = prevState?.ran_at ? Date.parse(String(prevState.ran_at)) : 0;
   const ageMs = lastRanMs > 0 ? nowMs - lastRanMs : Number.POSITIVE_INFINITY;
@@ -226,7 +240,7 @@ async function maybeRunWeeklyRetrievalEval(
       `Peringatan Retrieval Memori Nexus (precision@5=${ev.precision_at_5})`,
       `Evaluasi mingguan mendeteksi penurunan kualitas atau latensi indeks pgvector: precision@5=${ev.precision_at_5} (${ev.hits_at_5}/${ev.total_cases}), p95=${ev.p95_ms} ms.`,
       "https://tricore-nexus.pages.dev"
-    ).catch(() => {});
+    ).catch((err) => logSwallowed("index:L230", err));
   }
 
   return {
@@ -267,7 +281,7 @@ async function buildAndPublishProactiveBriefing(
     ]);
     if (snapObj) snap = (await snapObj.json()) as Record<string, any>;
     if (kvRaw) kvState = JSON.parse(kvRaw);
-  } catch {}
+  } catch (err) { logSwallowed("index:L271", err); }
 
   const kes = snap?.kesiapan || {};
   const tid = snap?.pelatihTidur || {};
@@ -423,7 +437,7 @@ async function dispatchBiolabSync(
           }
         }
       }
-    } catch {}
+    } catch (err) { logSwallowed("index:L427", err); }
   }
 
   const res = await fetch(
@@ -470,7 +484,7 @@ async function dispatchBiolabSync(
       },
       resolved: ok,
     });
-  } catch {}
+  } catch (err) { logSwallowed("index:L474", err); }
 
   return {
     ran_at: new Date().toISOString(),
@@ -495,7 +509,7 @@ async function collectExpiredR2Uploads(env: Env): Promise<number> {
         deleted++;
       }
     }
-  } catch {}
+  } catch (err) { logSwallowed("index:L499", err); }
   return deleted;
 }
 
@@ -583,7 +597,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
           existingSummary = prev.summary;
         }
       }
-    } catch {}
+    } catch (err) { logSwallowed("index:L587", err); }
 
     if (!existingSummary) {
       try {
@@ -606,7 +620,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
             biolab_dashboard_url: "https://gayuh-biolab.pages.dev",
           };
         }
-      } catch {}
+      } catch (err) { logSwallowed("index:L610", err); }
     }
 
     summaryPreserved = Boolean(existingSummary);
@@ -637,8 +651,9 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
     })),
     collectExpiredR2Uploads(env),
   ]);
-  await Promise.allSettled([
-    hardPurgeInactiveVault161(env as any),
+  const [retentionResult] = await Promise.all([
+    runRetentionSweepV2(env as any, 90),
+    ((env as any).HARD_PURGE_ENABLED === "1" ? hardPurgeInactiveVault161(env as any) : Promise.resolve({ skipped: true, reason: "HARD_PURGE_DISABLED_BY_DEFAULT" })),
     syncSystemEntitiesAndModels161(env as any),
   ]);
 
@@ -697,7 +712,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
 
       await sbUpdate(env, "system_audit_ledger", `id=eq.${item.id}`, { resolved: true });
       dlqRecovered++;
-    } catch {}
+    } catch (err) { logSwallowed("index:L701", err); }
   }
 
   await logAuditLedger(env, {
@@ -712,6 +727,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
       history_backfilled_days: historyBackfilledDays,
       compaction,
       qa_purged: qaPurge.total_purged,
+      retention_swept_embeddings: retentionResult.swept_embeddings,
       r2_expired_uploads_deleted: r2Deleted,
       weekly_retrieval_eval: weeklyEval,
       anomalies: briefing.anomalies,
@@ -738,6 +754,7 @@ async function runMaintenanceCycle(env: Env, trigger: string, forceEval = false)
       remaining_active_habits: compaction.remaining_active_habits,
     },
     qa_probes_purged: qaPurge.total_purged,
+    retention_swept_embeddings: retentionResult.swept_embeddings,
     r2_expired_uploads_deleted: r2Deleted,
     weekly_retrieval_eval: weeklyEval,
     proactive_briefing: {
@@ -859,7 +876,7 @@ export default {
       try {
         const parsed = rawBody ? JSON.parse(rawBody) : {};
         forceEval = Boolean(parsed?.force_eval);
-      } catch {}
+      } catch (err) { logSwallowed("index:L863", err); }
 
       const result = await runMaintenanceCycle(env, forceEval ? "manual_forced_eval" : "manual_probe", forceEval);
       return new Response(JSON.stringify({ ok: true, version: "1.7.0", result }), {

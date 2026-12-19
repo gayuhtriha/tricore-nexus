@@ -9,6 +9,8 @@ import {
   evaluateDeterministicMath180,
   readExternalLinksMultiPlatform180,
 } from "../native-tools-v180";
+import { classifyDataServerSide } from "../privacy-policy";
+import { safeWorkersAiRun } from "../provider-gate";
 import { resolveR2Attachment160 } from "../r2-vision-pdf-v160";
 import { type RuntimeCandidate, type SpecialistId, type V142Env } from "./core-types-crypto";
 import {
@@ -151,6 +153,14 @@ export async function runChatTurn150(
       .join("\n\n") || null;
 
   const anthCapReached = await isAnthropicDailyAutoCapReached190(env);
+  const dataClass = classifyDataServerSide({
+    prompt: params.prompt,
+    extraContext: mergedExtraContext180,
+    hasAttachment: Boolean(r2Attachment),
+    hasBioContext: Boolean(ctx.bioText),
+    hasVaultContext: Boolean(ctx.staticMemoryText || ctx.dynamicMemoryText),
+    clientSurface: params.surface,
+  });
   const route = routeModel150(
     params.prompt,
     params.preferredModel,
@@ -159,26 +169,28 @@ export async function runChatTurn150(
     ctx.lastStickyModel,
     ctx.lastStickyAgeMs,
     Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf")),
-    prelimPrivate,
+    prelimPrivate || dataClass !== "umum",
     anthCapReached
   );
-  const effectivePrivate = route.isPrivate && !isIncognito;
+  const effectivePrivate = route.isPrivate || dataClass !== "umum";
 
   const isScannedVisualPdf161 =
     r2Attachment?.kind === "pdf" && (!r2Attachment.extractedText || r2Attachment.extractedText.trim().length < 35);
   const effectivePrimaryId161: SpecialistId =
-    isScannedVisualPdf161 && route.primaryId.startsWith("gpt-") ? "claude-haiku-5-5" : route.primaryId;
+    isScannedVisualPdf161 && route.primaryId.startsWith("gpt-") && !anthCapReached
+      ? "claude-haiku-5-5"
+      : route.primaryId;
 
   const byId = new Map(ctx.candidates.map((c) => [c.model_id, c]));
   const ordered: RuntimeCandidate[] = [];
   const pCand = byId.get(effectivePrimaryId161);
-  if (pCand) ordered.push(pCand);
+  if (pCand && !(effectivePrivate && pCand.provider === "gemini")) ordered.push(pCand);
   if (route.tier === "TIER_0_GEMINI_FREE" && byId.has("workers-llama-70b") && !ordered.some((o) => o.model_id === "workers-llama-70b")) {
     ordered.push(byId.get("workers-llama-70b")!);
   }
   for (const c of ctx.candidates) {
     if (effectivePrivate && c.provider === "gemini") continue;
-    if (c.model_id === "claude-sonnet-5-5" && effectivePrimaryId161 !== "claude-sonnet-5-5") continue;
+    if ((c.model_id === "claude-sonnet-5-5" || c.model_id === "gpt-6.2-sol") && c.model_id !== effectivePrimaryId161) continue;
     if (!ordered.some((o) => o.model_id === c.model_id)) ordered.push(c);
   }
 
@@ -187,7 +199,7 @@ export async function runChatTurn150(
       prompt: params.prompt,
       source: params.source,
       isHealthSurface,
-      effectivePrivate,
+      effectivePrivate: effectivePrivate && !isIncognito,
       staticMemoryText: ctx.staticMemoryText,
       dynamicMemoryText: ctx.dynamicMemoryText,
       bioText: ctx.bioText,
@@ -209,7 +221,8 @@ export async function runChatTurn150(
       maxOut,
       cacheKeySlug,
       r2Attachment,
-      env
+      env,
+      dataClass
     );
     if (res) break;
   }
@@ -219,16 +232,20 @@ export async function runChatTurn150(
       r2Attachment?.extractedText
         ? `[LAMPIRAN R2 (${r2Attachment.r2Key})]:\n${r2Attachment.extractedText}\n\n${dynamicUserTurn}`
         : dynamicUserTurn;
-    const w: any = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-      messages: [
-        { role: "system", content: `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`.trim() },
-        { role: "user", content: fallbackPrompt },
-      ],
-      max_tokens: maxOut,
-      temperature: 0.4,
-    });
+    const w = await safeWorkersAiRun(
+      env,
+      {
+        messages: [
+          { role: "system", content: `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`.trim() },
+          { role: "user", content: fallbackPrompt },
+        ],
+        max_tokens: maxOut,
+        temperature: 0.4,
+      },
+      "chat-run:fallback"
+    );
     res = {
-      text: String(w?.response || w?.choices?.[0]?.message?.content || "Siap membantu."),
+      text: w.ok ? w.text : "Layanan AI sementara sedang padat. Coba ulangi beberapa saat lagi.",
       usedModelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       promptTokens: 280,
       cachedTokens: 0,

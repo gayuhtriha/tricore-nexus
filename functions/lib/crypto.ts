@@ -141,35 +141,4 @@ export async function verifyActionToken(secret: string, token: string): Promise<
   }
 }
 
-async function importAesKey(masterHexKey: string, usages: Array<"encrypt" | "decrypt">): Promise<CryptoKey> {
-  const raw = hexToBytes(masterHexKey);
-  if (raw.length !== 32) {
-    throw new Error("MASTER_VAULT_KEY must be 32-byte (64 hex chars)");
-  }
-  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, usages);
-}
-
-export async function encryptVaultSecret(masterHexKey: string, plainKey: string): Promise<string> {
-  const key = await importAesKey(masterHexKey, ["encrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipherBuf = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    encoder.encode(plainKey.trim())
-  );
-  return `${bytesToHex(iv)}:${bytesToHex(new Uint8Array(cipherBuf))}`;
-}
-
-export async function decryptVaultSecret(masterHexKey: string, encryptedPayload: string): Promise<string> {
-  const [ivHex, ctHex] = encryptedPayload.split(":");
-  if (!ivHex || !ctHex) {
-    throw new Error("Malformed encrypted_key format");
-  }
-  const key = await importAesKey(masterHexKey, ["decrypt"]);
-  const plainBuf = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: hexToBytes(ivHex) },
-    key,
-    hexToBytes(ctHex)
-  );
-  return decoder.decode(plainBuf);
-}
+export { encryptVaultSecret, decryptVaultSecret } from "./vault-aes";

@@ -10,6 +10,7 @@ import {
 import { embed1024Str150, sbDelete161, sbInsert142, sbRpc142, sbSelect142, sbUpdate142 } from "./supabase-embed";
 import { CLEAN_DNA_142, PHONE_TOKEN_SCRUB_RE, clearRosterCache142 } from "./wallet-and-router";
 import { parseHabitMeta150 } from "./biolab-distiller";
+import { logSwallowed } from "./log-swallowed";
 
 export async function purgeQaProbes160(
   env: V142Env,
@@ -38,14 +39,15 @@ export async function purgeQaProbes160(
 
   for (const h of habits) {
     if (matchesTag(h.rule_statement)) {
-      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: new Date().toISOString() }).catch(() => {});
+      const nowQa = new Date().toISOString();
+      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, invalid_at: nowQa, updated_at: nowQa }).catch((err) => logSwallowed("vault-admin-ops:L42", err));
       purgedHabits++;
     }
   }
 
   for (const v of vectors) {
     if (matchesTag(v.title) || matchesTag(v.distilled_summary) || matchesTag(v.trace_id)) {
-      await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
+      await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false, invalid_at: new Date().toISOString() }).catch((err) => logSwallowed("vault-admin-ops:L49", err));
       purgedVectors++;
     }
   }
@@ -54,20 +56,20 @@ export async function purgeQaProbes160(
     const listed = await env.VAULT_R2.list({ prefix: "uploads/", limit: 100 });
     for (const obj of listed.objects || []) {
       if (/(?:qa_v1[0-9]{2}|qa_probe|qa_e2e)/i.test(obj.key)) {
-        await env.VAULT_R2.delete(obj.key).catch(() => {});
+        await env.VAULT_R2.delete(obj.key).catch((err) => logSwallowed("vault-admin-ops:L58", err));
         purgedR2++;
       }
     }
-  } catch {}
+  } catch (err) { logSwallowed("vault-admin-ops:L62", err); }
 
-  await env.NEXUS_KV.delete("OPTIMISTIC_RECENT_FACTS_V15").catch(() => {});
+  await env.NEXUS_KV.delete("OPTIMISTIC_RECENT_FACTS_V15").catch((err) => logSwallowed("vault-admin-ops:L64", err));
   try {
     const wbRaw = await env.NEXUS_KV.get("SYNAPSE_WORKING_BUFFER_V15");
     if (wbRaw) {
       const cleanedWb = (JSON.parse(wbRaw) as Array<any>).filter((t) => !matchesTag(t?.text));
       await env.NEXUS_KV.put("SYNAPSE_WORKING_BUFFER_V15", JSON.stringify(cleanedWb));
     }
-  } catch {}
+  } catch (err) { logSwallowed("vault-admin-ops:L71", err); }
   return {
     purged_habits: purgedHabits,
     purged_vectors: purgedVectors,
@@ -121,36 +123,41 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
   for (const h of habits) {
     const raw = String(h.rule_statement || "");
     if (/deep_layers|logger|6\+1 blok|\blipatan\b/i.test(raw) || isQaProbeText160(raw)) {
-      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: nowIso }).catch(() => {});
+      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, invalid_at: nowIso, updated_at: nowIso }).catch((err) => logSwallowed("vault-admin-ops:L125", err));
       sterilized++;
       continue;
     }
     const meta = parseHabitMeta150(raw);
     const canon = meta.topicKey ? canonicalizeTopicKey150(meta.topicKey, meta.cleanFact) : null;
-    const isDup = keptHabits.some(
+    const matchedHabit = keptHabits.find(
       (k) =>
         (canon && k.canonTopic === canon) ||
         (k.scope === h.domain_scope && tokenJaccard150(k.cleanFact, meta.cleanFact) >= 0.78)
     );
-    if (isDup && !meta.pinned) {
-      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { active: false, updated_at: nowIso }).catch(() => {});
+    if (matchedHabit && !meta.pinned) {
+      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, {
+        active: false,
+        invalid_at: nowIso,
+        superseded_by: matchedHabit.id,
+        updated_at: nowIso,
+      }).catch((err) => logSwallowed("vault-admin-ops:L137", err));
       dedupHabits++;
       continue;
     }
     if (PHONE_TOKEN_SCRUB_RE.test(raw)) {
       const cleanedRaw = raw.replace(PHONE_TOKEN_SCRUB_RE, "").replace(/\s{2,}/g, " ").trim();
-      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { rule_statement: cleanedRaw, updated_at: nowIso }).catch(() => {});
+      await sbUpdate142(env, "user_habits", `id=eq.${h.id}`, { rule_statement: cleanedRaw, updated_at: nowIso }).catch((err) => logSwallowed("vault-admin-ops:L143", err));
     }
     keptHabits.push({ id: h.id, scope: h.domain_scope, canonTopic: canon, cleanFact: meta.cleanFact });
   }
 
   let dedupVectors = 0;
-  const keptVecTopics = new Set<string>();
-  const keptVecSummaries: string[] = [];
+  const keptVecTopics = new Map<string, string>();
+  const keptVecSummaries: Array<{ id: string; text: string }> = [];
   for (const v of vectors) {
     const sum = String(v.distilled_summary || "");
     if (/BioLab WSS|\[object Object\]/i.test(v.title || "") || /deep_layers|\[object Object\]/i.test(sum) || isQaProbeText160(v.title) || isQaProbeText160(sum)) {
-      await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
+      await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false, invalid_at: nowIso }).catch((err) => logSwallowed("vault-admin-ops:L154", err));
       dedupVectors++;
       continue;
     }
@@ -159,16 +166,20 @@ export async function consolidateAndValidateVault150(env: V142Env): Promise<{
     }
     const rawT = String(v.structured_data?.topic_key || "");
     const canonT = rawT ? canonicalizeTopicKey150(rawT, sum) : "";
-    const isVecDup =
-      (canonT && keptVecTopics.has(canonT)) ||
-      keptVecSummaries.some((ks) => tokenJaccard150(ks, sum) >= 0.82);
-    if (isVecDup) {
-      await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, { is_active: false }).catch(() => {});
+    const matchedVecId =
+      (canonT ? keptVecTopics.get(canonT) : undefined) ||
+      keptVecSummaries.find((ks) => tokenJaccard150(ks.text, sum) >= 0.82)?.id;
+    if (matchedVecId) {
+      await sbUpdate142(env, "vault_items", `id=eq.${v.id}`, {
+        is_active: false,
+        invalid_at: nowIso,
+        superseded_by: matchedVecId,
+      }).catch((err) => logSwallowed("vault-admin-ops:L167", err));
       dedupVectors++;
       continue;
     }
-    if (canonT) keptVecTopics.add(canonT);
-    keptVecSummaries.push(sum);
+    if (canonT) keptVecTopics.set(canonT, v.id);
+    keptVecSummaries.push({ id: v.id, text: sum });
   }
 
   await Promise.allSettled([
@@ -248,7 +259,7 @@ export async function syncSystemEntitiesAndModels161(env: V142Env): Promise<{
         deletedLegacy += await sbDelete161(env, "frontier_models", `model_id=eq.${encodeURIComponent(em.model_id)}`);
       }
     }
-  } catch {}
+  } catch (err) { logSwallowed("vault-admin-ops:L252", err); }
 
   const canonicalModelRows = [
     { model_id: "claude-haiku-5-5", provider: "claude", supports_vision: true, global_reasoning_score: 96, global_speed_score: 98, personal_elo: 1689 },
@@ -257,7 +268,7 @@ export async function syncSystemEntitiesAndModels161(env: V142Env): Promise<{
     { model_id: "gpt-6.2-sol", provider: "openai", supports_vision: true, global_reasoning_score: 97, global_speed_score: 89, personal_elo: 1605 },
     { model_id: "claude-sonnet-5-5", provider: "claude", supports_vision: true, global_reasoning_score: 97, global_speed_score: 90, personal_elo: 1603 },
   ];
-  await sbInsert142(env, "frontier_models", canonicalModelRows, "model_id").catch(() => {});
+  await sbInsert142(env, "frontier_models", canonicalModelRows, "model_id").catch((err) => logSwallowed("vault-admin-ops:L261", err));
 
   const entitySpecs = [
     {
@@ -308,7 +319,7 @@ export async function syncSystemEntitiesAndModels161(env: V142Env): Promise<{
         last_touched_at: nowIso,
       },
       "entity_slug"
-    ).catch(() => {});
+    ).catch((err) => logSwallowed("vault-admin-ops:L312", err));
     syncedEntities++;
   }
   clearRosterCache142();
@@ -382,3 +393,29 @@ export async function runRetrievalEval161(env: V142Env): Promise<{
 }
 
 
+
+/**
+ * Retensi permanen A6 (WO-4.4 / WO-4.8):
+ * Memanggil RPC retention_sweep yang hanya mengosongkan embedding = NULL
+ * pada baris nonaktif melewati masa retensi tanpa melakukan DELETE.
+ */
+export async function runRetentionSweepV2(
+  env: V142Env,
+  inactiveDays = 90
+): Promise<{ ok: boolean; swept_embeddings: number; inactive_days: number }> {
+  try {
+    const res = await sbRpc142<{ ok?: boolean; swept_embeddings?: number; inactive_days?: number }>(
+      env,
+      "retention_sweep",
+      { p_inactive_days: inactiveDays }
+    );
+    return {
+      ok: Boolean(res?.ok ?? true),
+      swept_embeddings: Number(res?.swept_embeddings ?? 0),
+      inactive_days: Number(res?.inactive_days ?? inactiveDays),
+    };
+  } catch (err) {
+    logSwallowed("vault-admin-ops:retention_sweep", err);
+    return { ok: false, swept_embeddings: 0, inactive_days: inactiveDays };
+  }
+}

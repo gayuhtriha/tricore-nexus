@@ -5,6 +5,8 @@ import {
   evaluateDeterministicMath180,
   readExternalLinksMultiPlatform180,
 } from "../native-tools-v180";
+import { classifyDataServerSide, inferCandidateTier, type DataClass } from "../privacy-policy";
+import { callGatedProviderHttp, PrivacyGateError, safeWorkersAiRun } from "../provider-gate";
 import { resolveR2Attachment160, type R2Attachment160 } from "../r2-vision-pdf-v160";
 import { dec, type RuntimeCandidate, type V142Env } from "./core-types-crypto";
 import {
@@ -57,32 +59,38 @@ async function streamFromSingleCandidate160(
   attachment: R2Attachment160 | null,
   signal: AbortSignal | undefined,
   onChunk: (deltaText: string) => void,
-  envForWorkersAi?: V142Env
+  envForWorkersAi?: V142Env,
+  dataClass: DataClass = "pribadi"
 ): Promise<{ text: string; usedModelId: string; promptTokens: number; cachedTokens: number; completionTokens: number } | null> {
   if ((cand.provider as string) === "workers_ai" || cand.model_id === "workers-llama-70b") {
-    if (!envForWorkersAi?.AI) return null;
     const combinedSys = semiStaticMemoryBioBlock.trim()
       ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
       : staticConstitutionBlock;
-    const wRes: any = await envForWorkersAi.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-      messages: [
-        { role: "system", content: combinedSys },
-        { role: "user", content: userPrompt },
-      ],
-      max_tokens: Math.min(maxTokens, 1600),
-      temperature: 0.42,
-    });
-    const out = String(wRes?.response ?? wRes?.choices?.[0]?.message?.content ?? "").trim();
-    if (!out) return null;
-    onChunk(out);
+    const w = await safeWorkersAiRun(
+      envForWorkersAi || {},
+      {
+        messages: [
+          { role: "system", content: combinedSys },
+          { role: "user", content: userPrompt },
+        ],
+        max_tokens: Math.min(maxTokens, 1600),
+        temperature: 0.42,
+      },
+      "chat-stream-engine:candidate"
+    );
+    if (!w.ok || !w.text) return null;
+    onChunk(w.text);
     return {
-      text: out,
+      text: w.text,
       usedModelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       promptTokens: Math.round((combinedSys.length + userPrompt.length) / 4),
       cachedTokens: 0,
-      completionTokens: Math.max(20, Math.round(out.length / 4)),
+      completionTokens: Math.max(20, Math.round(w.text.length / 4)),
     };
   }
+
+  const explicitTier = inferCandidateTier(cand);
+  const hasInlineImage = Boolean(attachment?.kind === "image" && attachment.base64);
 
   if (cand.provider === "claude") {
     const systemBlocks: Array<Record<string, unknown>> = [
@@ -91,22 +99,25 @@ async function streamFromSingleCandidate160(
     if (semiStaticMemoryBioBlock.trim()) {
       systemBlocks.push({ type: "text", text: semiStaticMemoryBioBlock, cache_control: { type: "ephemeral" } });
     }
-    const resp = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": cand.api_key,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: sanitizeOutboundModelId170("claude", cand.model_id),
+    const modelId = sanitizeOutboundModelId170("claude", cand.model_id);
+    const resp = await callGatedProviderHttp({
+      env: envForWorkersAi,
+      dataClass,
+      provider: "claude",
+      explicitTier,
+      apiKey: cand.api_key,
+      modelId,
+      hasInlineImage,
+      signal,
+      purpose: "chat-stream:claude",
+      body: {
+        model: modelId,
         max_tokens: maxTokens,
         stream: true,
         ...(maxTokens <= 1160 ? { output_config: { effort: "low" } } : {}),
         system: systemBlocks,
         messages: [{ role: "user", content: buildProviderUserContent160("claude", userPrompt, attachment) }],
-      }),
-      signal,
+      },
     });
     if (!resp.ok || !resp.body) return null;
 
@@ -175,11 +186,17 @@ async function streamFromSingleCandidate160(
       ],
     };
     if (!isSol) payload.temperature = 0.52;
-    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cand.api_key}` },
-      body: JSON.stringify(payload),
+    const resp = await callGatedProviderHttp({
+      env: envForWorkersAi,
+      dataClass,
+      provider: "openai",
+      explicitTier,
+      apiKey: cand.api_key,
+      modelId: sanitizeOutboundModelId170("openai", cand.model_id),
+      hasInlineImage,
       signal,
+      purpose: "chat-stream:openai",
+      body: payload,
     });
     if (!resp.ok || !resp.body) return null;
 
@@ -231,19 +248,23 @@ async function streamFromSingleCandidate160(
       ? `${staticConstitutionBlock}\n\n${semiStaticMemoryBioBlock}`
       : staticConstitutionBlock;
     const streamGemId = sanitizeOutboundModelId170("gemini", cand.model_id);
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(streamGemId)}:streamGenerateContent?alt=sse`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": cand.api_key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: combinedSys }] },
-          contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
-          generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
-        }),
-        signal,
-      }
-    );
+    const resp = await callGatedProviderHttp({
+      env: envForWorkersAi,
+      dataClass,
+      provider: "gemini",
+      explicitTier,
+      apiKey: cand.api_key,
+      modelId: streamGemId,
+      stream: true,
+      hasInlineImage,
+      signal,
+      purpose: "chat-stream:gemini",
+      body: {
+        systemInstruction: { parts: [{ text: combinedSys }] },
+        contents: [{ role: "user", parts: buildProviderUserContent160("gemini", userPrompt, attachment) }],
+        generationConfig: { temperature: 0.45, maxOutputTokens: maxTokens },
+      },
+    });
     if (!resp.ok || !resp.body) return null;
 
     const reader = resp.body.getReader();
@@ -358,6 +379,14 @@ export async function streamChatTurn160(
       .join("\n\n") || null;
 
   const anthCapReached = await isAnthropicDailyAutoCapReached190(env);
+  const dataClass = classifyDataServerSide({
+    prompt: params.prompt,
+    extraContext: mergedExtraContextStream180,
+    hasAttachment: Boolean(r2Attachment),
+    hasBioContext: Boolean(ctx.bioText),
+    hasVaultContext: Boolean(ctx.staticMemoryText || ctx.dynamicMemoryText),
+    clientSurface: params.surface,
+  });
   const route = routeModel150(
     params.prompt,
     params.preferredModel,
@@ -366,21 +395,21 @@ export async function streamChatTurn160(
     ctx.lastStickyModel,
     ctx.lastStickyAgeMs,
     Boolean(r2Attachment && (r2Attachment.kind === "image" || r2Attachment.kind === "pdf")),
-    prelimPrivate,
+    prelimPrivate || dataClass !== "umum",
     anthCapReached
   );
-  const effectivePrivate = route.isPrivate && !isIncognito;
+  const effectivePrivate = route.isPrivate || dataClass !== "umum";
 
   const byId = new Map(ctx.candidates.map((c) => [c.model_id, c]));
   const ordered: RuntimeCandidate[] = [];
   const pCand = byId.get(route.primaryId);
-  if (pCand) ordered.push(pCand);
+  if (pCand && !(effectivePrivate && pCand.provider === "gemini")) ordered.push(pCand);
   if (route.tier === "TIER_0_GEMINI_FREE" && byId.has("workers-llama-70b") && !ordered.some((o) => o.model_id === "workers-llama-70b")) {
     ordered.push(byId.get("workers-llama-70b")!);
   }
   for (const c of ctx.candidates) {
     if (effectivePrivate && c.provider === "gemini") continue;
-    if (c.model_id === "claude-sonnet-5-5" && route.primaryId !== "claude-sonnet-5-5") continue;
+    if ((c.model_id === "claude-sonnet-5-5" || c.model_id === "gpt-6.2-sol") && c.model_id !== route.primaryId) continue;
     if (!ordered.some((o) => o.model_id === c.model_id)) ordered.push(c);
   }
 
@@ -389,7 +418,7 @@ export async function streamChatTurn160(
       prompt: params.prompt,
       source: params.source,
       isHealthSurface,
-      effectivePrivate,
+      effectivePrivate: effectivePrivate && !isIncognito,
       staticMemoryText: ctx.staticMemoryText,
       dynamicMemoryText: ctx.dynamicMemoryText,
       bioText: ctx.bioText,
@@ -439,10 +468,12 @@ export async function streamChatTurn160(
         r2Attachment,
         params.signal,
         handleChunk,
-        env
+        env,
+        dataClass
       );
       if (res) break;
     } catch (err: any) {
+      if (err instanceof PrivacyGateError) continue;
       if (params.signal?.aborted || err?.name === "AbortError") {
         throw new Error("BARGE_IN_ABORTED");
       }
