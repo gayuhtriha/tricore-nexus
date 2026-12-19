@@ -1,4 +1,4 @@
-import { computeEmbedding1024, vectorToPgString } from "../functions/lib/cognitive";
+import { computeEmbedding1024, vectorToPgString } from "../functions/lib/engine/supabase-embed";
 import { encryptVaultSecret, sha256Hex, timingSafeEqualStr, verifyNexusHmac } from "../functions/lib/crypto";
 import {
   backfillBiolabHistoryFromR2_160,

@@ -1,5 +1,5 @@
 import { toSpokenIndonesianTts182 } from "../humanizer-id-v182";
-import { sanitizeOutboundModelId170 } from "../cognitive";
+import { sanitizeOutboundModelId170 } from "./council-router";
 import {
   detectAndroidActionIntents180,
   evaluateDeterministicMath180,
@@ -122,40 +122,48 @@ async function streamFromSingleCandidate160(
     if (!resp.ok || !resp.body) return null;
 
     const reader = resp.body.getReader();
+    const sseDec = new TextDecoder("utf-8");
     let sseBuf = "";
     let fullText = "";
     let inputTok = 0;
     let cacheCreateTok = 0;
     let cacheReadTok = 0;
     let outputTok = 0;
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === "[DONE]") return;
+      try {
+        const evt = JSON.parse(jsonStr);
+        if (evt.type === "message_start" && evt.message?.usage) {
+          inputTok += evt.message.usage.input_tokens || 0;
+          cacheCreateTok += evt.message.usage.cache_creation_input_tokens || 0;
+          cacheReadTok += evt.message.usage.cache_read_input_tokens || 0;
+        } else if (evt.type === "content_block_delta" && typeof evt.delta?.text === "string") {
+          const dTxt = evt.delta.text;
+          if (dTxt) {
+            fullText += dTxt;
+            onChunk(dTxt);
+          }
+        } else if (evt.type === "message_delta" && evt.usage) {
+          outputTok = evt.usage.output_tokens || outputTok;
+        }
+      } catch {}
+    };
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      sseBuf += dec.decode(value, { stream: true });
+      if (done) {
+        sseBuf += sseDec.decode();
+        if (sseBuf.trim()) handleLine(sseBuf);
+        break;
+      }
+      sseBuf += sseDec.decode(value, { stream: true });
       let nlIdx: number;
       while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
-        const line = sseBuf.slice(0, nlIdx).trim();
+        handleLine(sseBuf.slice(0, nlIdx));
         sseBuf = sseBuf.slice(nlIdx + 1);
-        if (!line.startsWith("data:")) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr || jsonStr === "[DONE]") continue;
-        try {
-          const evt = JSON.parse(jsonStr);
-          if (evt.type === "message_start" && evt.message?.usage) {
-            inputTok += evt.message.usage.input_tokens || 0;
-            cacheCreateTok += evt.message.usage.cache_creation_input_tokens || 0;
-            cacheReadTok += evt.message.usage.cache_read_input_tokens || 0;
-          } else if (evt.type === "content_block_delta" && typeof evt.delta?.text === "string") {
-            const dTxt = evt.delta.text;
-            if (dTxt) {
-              fullText += dTxt;
-              onChunk(dTxt);
-            }
-          } else if (evt.type === "message_delta" && evt.usage) {
-            outputTok = evt.usage.output_tokens || outputTok;
-          }
-        } catch {}
       }
     }
     if (!fullText.trim()) return null;
@@ -201,36 +209,44 @@ async function streamFromSingleCandidate160(
     if (!resp.ok || !resp.body) return null;
 
     const reader = resp.body.getReader();
+    const sseDec = new TextDecoder("utf-8");
     let sseBuf = "";
     let fullText = "";
     let pTok = 0;
     let cTok = 0;
     let oTok = 0;
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === "[DONE]") return;
+      try {
+        const evt = JSON.parse(jsonStr);
+        const dTxt = evt?.choices?.[0]?.delta?.content;
+        if (typeof dTxt === "string" && dTxt.length > 0) {
+          fullText += dTxt;
+          onChunk(dTxt);
+        }
+        if (evt?.usage) {
+          pTok = evt.usage.prompt_tokens || pTok;
+          cTok = evt.usage.prompt_tokens_details?.cached_tokens || cTok;
+          oTok = evt.usage.completion_tokens || oTok;
+        }
+      } catch {}
+    };
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      sseBuf += dec.decode(value, { stream: true });
+      if (done) {
+        sseBuf += sseDec.decode();
+        if (sseBuf.trim()) handleLine(sseBuf);
+        break;
+      }
+      sseBuf += sseDec.decode(value, { stream: true });
       let nlIdx: number;
       while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
-        const line = sseBuf.slice(0, nlIdx).trim();
+        handleLine(sseBuf.slice(0, nlIdx));
         sseBuf = sseBuf.slice(nlIdx + 1);
-        if (!line.startsWith("data:")) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr || jsonStr === "[DONE]") continue;
-        try {
-          const evt = JSON.parse(jsonStr);
-          const dTxt = evt?.choices?.[0]?.delta?.content;
-          if (typeof dTxt === "string" && dTxt.length > 0) {
-            fullText += dTxt;
-            onChunk(dTxt);
-          }
-          if (evt?.usage) {
-            pTok = evt.usage.prompt_tokens || pTok;
-            cTok = evt.usage.prompt_tokens_details?.cached_tokens || cTok;
-            oTok = evt.usage.completion_tokens || oTok;
-          }
-        } catch {}
       }
     }
     if (!fullText.trim()) return null;
@@ -268,36 +284,44 @@ async function streamFromSingleCandidate160(
     if (!resp.ok || !resp.body) return null;
 
     const reader = resp.body.getReader();
+    const sseDec = new TextDecoder("utf-8");
     let sseBuf = "";
     let fullText = "";
     let pTok = 0;
     let cTok = 0;
     let oTok = 0;
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === "[DONE]") return;
+      try {
+        const evt = JSON.parse(jsonStr);
+        const chunkTxt = evt?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
+        if (chunkTxt) {
+          fullText += chunkTxt;
+          onChunk(chunkTxt);
+        }
+        if (evt?.usageMetadata) {
+          pTok = evt.usageMetadata.promptTokenCount || pTok;
+          cTok = evt.usageMetadata.cachedContentTokenCount || cTok;
+          oTok = evt.usageMetadata.candidatesTokenCount || oTok;
+        }
+      } catch {}
+    };
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      sseBuf += dec.decode(value, { stream: true });
+      if (done) {
+        sseBuf += sseDec.decode();
+        if (sseBuf.trim()) handleLine(sseBuf);
+        break;
+      }
+      sseBuf += sseDec.decode(value, { stream: true });
       let nlIdx: number;
       while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
-        const line = sseBuf.slice(0, nlIdx).trim();
+        handleLine(sseBuf.slice(0, nlIdx));
         sseBuf = sseBuf.slice(nlIdx + 1);
-        if (!line.startsWith("data:")) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr || jsonStr === "[DONE]") continue;
-        try {
-          const evt = JSON.parse(jsonStr);
-          const chunkTxt = evt?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
-          if (chunkTxt) {
-            fullText += chunkTxt;
-            onChunk(chunkTxt);
-          }
-          if (evt?.usageMetadata) {
-            pTok = evt.usageMetadata.promptTokenCount || pTok;
-            cTok = evt.usageMetadata.cachedContentTokenCount || cTok;
-            oTok = evt.usageMetadata.candidatesTokenCount || oTok;
-          }
-        } catch {}
       }
     }
     if (!fullText.trim()) return null;

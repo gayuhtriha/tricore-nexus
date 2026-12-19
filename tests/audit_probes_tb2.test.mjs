@@ -126,9 +126,9 @@ for (const c of PROBE_E_CASES) {
 }
 
 // Probe F [F1 - Sedang]: provider dengan cooldown_until > now harus dilewati (Quick Win F1)
-test("Probe F [F1]: wallet-and-router.ts dan cognitive.ts wajib skip provider dengan cooldown_until > now", () => {
+test("Probe F [F1]: wallet-and-router.ts dan council-router.ts wajib skip provider dengan cooldown_until > now", () => {
   const routerSrc = readSrc("functions/lib/engine/wallet-and-router.ts");
-  const cogSrc = readSrc("functions/lib/cognitive.ts");
+  const cogSrc = readSrc("functions/lib/engine/council-router.ts");
   assert.match(
     routerSrc,
     /cooldown_until[\s\S]{0,160}>\s*Date\.now\(\)[\s\S]{0,40}continue/,
@@ -137,7 +137,7 @@ test("Probe F [F1]: wallet-and-router.ts dan cognitive.ts wajib skip provider de
   assert.match(
     cogSrc,
     /cooldown_until[\s\S]{0,160}>\s*Date\.now\(\)[\s\S]{0,40}continue/,
-    "cognitive.ts harus melewati provider dalam masa cooldown aktif"
+    "council-router.ts harus melewati provider dalam masa cooldown aktif"
   );
 });
 

@@ -1,4 +1,4 @@
-import { computeBioInterruptionScore } from "../lib/cognitive";
+import { computeBioInterruptionScore } from "../lib/engine/council-heuristics";
 import { sha256Hex } from "../lib/crypto";
 import { backfillBiolabHistoryFromR2_160, composeHolisticProactiveCoach170, upsertSingleDailyBiolabVector170 } from "../lib/synapse-v142-engine";
 import { logAuditLedger, sbInsert } from "../lib/supabase";

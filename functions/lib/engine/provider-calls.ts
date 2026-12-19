@@ -1,4 +1,5 @@
-import { sanitizeOutboundModelId170, wrapUntrustedDocument161 } from "../cognitive";
+import { wrapUntrustedDocument161 } from "./council-heuristics";
+import { sanitizeOutboundModelId170 } from "./council-router";
 import { inferCandidateTier, type DataClass } from "../privacy-policy";
 import { callGatedProviderHttp, PrivacyGateError, safeWorkersAiRun } from "../provider-gate";
 import type { R2Attachment160 } from "../r2-vision-pdf-v160";

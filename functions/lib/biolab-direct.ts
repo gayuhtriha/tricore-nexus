@@ -1,11 +1,7 @@
-import {
-  callCognitiveModel,
-  computeEmbedding1024,
-  extractJsonObject,
-  resolveCouncilRoster,
-  type ScoredRuntimeModel,
-  vectorToPgString,
-} from "./cognitive";
+import { callCognitiveModel } from "./engine/council-calls";
+import { extractJsonObject } from "./engine/council-heuristics";
+import { resolveCouncilRoster, type ScoredRuntimeModel } from "./engine/council-router";
+import { computeEmbedding1024, vectorToPgString } from "./engine/supabase-embed";
 import { sha256Hex } from "./crypto";
 import { sbInsert, sbRpc, sbSelect } from "./supabase";
 import type {

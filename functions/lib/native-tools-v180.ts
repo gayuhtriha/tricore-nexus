@@ -1,5 +1,5 @@
 import { defuddleCleanMarkdown190, defuddleHtmlToMarkdown190 } from "./engine/defuddle-web";
-import { wrapUntrustedDocument161 } from "./cognitive";
+import { wrapUntrustedDocument161 } from "./engine/council-heuristics";
 import type { V142Env } from "./synapse-v142-engine";
 
 export interface ClientLinkPreview180 {

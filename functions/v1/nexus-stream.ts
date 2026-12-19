@@ -7,22 +7,21 @@ import {
   recordWorkingTurnKv150,
   runEpistemicMemoryLifecycle150,
 } from "../lib/synapse-v142-engine";
+import { callCognitiveModel } from "../lib/engine/council-calls";
 import {
   SYSTEM_SELF_MANIFEST_V161,
-  callCognitiveModel,
   classifyCategoryAndDomain,
   computeBioInterruptionScore,
-  computeEmbedding1024,
   detectRequestedArtifacts,
   enforceSurfaceWordCap,
   extractJsonObject,
   formatCurrentWibContext161,
   isHighRiskMutationOrIntenseTraining161,
   isSystemArchitectureSelfQuery161,
-  resolveCouncilRoster,
-  vectorToPgString,
   wrapUntrustedInput,
-} from "../lib/cognitive";
+} from "../lib/engine/council-heuristics";
+import { resolveCouncilRoster } from "../lib/engine/council-router";
+import { computeEmbedding1024, vectorToPgString } from "../lib/engine/supabase-embed";
 import { createActionToken, sha256Hex } from "../lib/crypto";
 import { classifyDataServerSide } from "../lib/privacy-policy";
 import { resolveR2Attachment160 } from "../lib/r2-vision-pdf-v160";
